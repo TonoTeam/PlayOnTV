@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1.0, user-scalable=no">
+<title>霓虹挥拍打靶 · PlayOnTV 2D Few-Shot</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #070d1a; color: #f8fafc; font-family: sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hud {
+    position: fixed; top: 18px; left: 24px; right: 24px;
+    display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+  }
+  .pill {
+    background: rgba(12, 20, 38, 0.88); border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 12px; padding: 10px 18px; font-size: 18px; font-weight: 700;
+  }
+  .pill b { color: #38bdf8; margin-left: 6px; font-size: 22px; }
+  .pill .sep { display: inline-block; width: 18px; }
+  .hint {
+    position: fixed; bottom: 18px; left: 24px; right: 24px; text-align: center;
+    font-size: 15px; color: #94a3b8; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="720"></canvas>
+<div class="hud">
+  <div class="pill">
+    得分<b id="score">0</b><span class="sep"></span>连击<b id="combo">0</b>
+  </div>
+  <div class="pill" id="ctrlStatus">等待体感连接（遥控器方向键+确认也可玩）</div>
+</div>
+<div class="hint">挥动手机/体感棒击碎霓虹能量球 · 遥控器左右键移动 + OK 键挥拍 · 返回键回大厅</div>
+
+<script src="/sdk/motion.js"></script>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  var W = 1280, H = 720;
+
+  var scoreEl = document.getElementById('score');
+  var comboEl = document.getElementById('combo');
+  var statusEl = document.getElementById('ctrlStatus');
+
+  var score = 0, combo = 0, cursorX = W * 0.5, cursorY = H * 0.52;
+  var swingGlow = 0, swingCooldown = 0;
+  var targets = [];
+  var sparks = [];
+  var actx = null;
+
+  function playTone(freq, dur) {
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      var o = actx.createOscillator();
+      var g = actx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(freq, actx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(freq * 1.45, actx.currentTime + dur);
+      g.gain.setValueAtTime(0.16, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(); o.stop(actx.currentTime + dur);
+    } catch (e) {}
+  }
+
+  function spawnTarget() {
+    var r = 42 + Math.random() * 20;
+    targets.push({
+      x: 160 + Math.random() * (W - 320),
+      y: 150 + Math.random() * (H - 300),
+      vx: (Math.random() - 0.5) * 140,
+      vy: (Math.random() - 0.5) * 110,
+      r: r,
+      hue: Math.floor(175 + Math.random() * 140)
+    });
+  }
+  for (var i = 0; i < 5; i++) spawnTarget();
+
+  function triggerSwing(power) {
+    if (swingCooldown > 0) return;
+    swingCooldown = 0.16;
+    swingGlow = 1.0;
+    var hitAny = false;
+    for (var i = targets.length - 1; i >= 0; i--) {
+      var t = targets[i];
+      var dx = cursorX - t.x;
+      var dy = cursorY - t.y;
+      if (dx * dx + dy * dy <= (t.r + 75) * (t.r + 75)) {
+        hitAny = true;
+        combo++;
+        score += 10 + Math.min(30, combo * 2);
+        for (var k = 0; k < 14; k++) {
+          var a = (Math.PI * 2 * k) / 14;
+          var sp = 140 + Math.random() * 240;
+          sparks.push({
+            x: t.x, y: t.y,
+            vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+            life: 0.45, color: 'hsl(' + t.hue + ',90%,65%)'
+          });
+        }
+        targets.splice(i, 1);
+        spawnTarget();
+      }
+    }
+    if (hitAny) {
+      playTone(420 + Math.min(480, combo * 40), 0.11);
+    } else {
+      combo = 0;
+      playTone(180, 0.08);
+    }
+    scoreEl.textContent = String(score);
+    comboEl.textContent = String(combo);
+  }
+
+  // Connect PlayOnTV Motion Bridge (Phone IMU / VoiceStick BLE)
+  if (window.PlayOnTVMotion) {
+    window.PlayOnTVMotion.connect({
+      roles: ['racket'],
+      onRoster: function (roster) {
+        var n = roster && roster.devices ? roster.devices.length : 0;
+        statusEl.textContent = n > 0 ? ('体感已连接 (' + n + '台) · 挥拍击打') : '等待体感连接（遥控器也可玩）';
+      },
+      onFrame: function (role, f) {
+        // Map gyroscope yaw/pitch to smooth screen reticle & fast swing to strike
+        cursorX = Math.max(80, Math.min(W - 80, cursorX - f.gz * 0.12));
+        cursorY = Math.max(90, Math.min(H - 90, cursorY - f.gx * 0.12));
+        if (f.speed > 260) triggerSwing(f.speed);
+      },
+      onButton: function (role, btn, action) {
+        if (action === 'down') {
+          if (btn === 'primary') triggerSwing(320);
+          else if (btn === 'secondary') { cursorX = W * 0.5; cursorY = H * 0.5; }
+        }
+      }
+    });
+  }
+
+  // Standard TV Remote D-Pad + OK fallback
+  window.addEventListener('keydown', function (e) {
+    var step = 56;
+    if (e.key === 'ArrowLeft') cursorX = Math.max(80, cursorX - step);
+    else if (e.key === 'ArrowRight') cursorX = Math.min(W - 80, cursorX + step);
+    else if (e.key === 'ArrowUp') cursorY = Math.max(90, cursorY - step);
+    else if (e.key === 'ArrowDown') cursorY = Math.min(H - 90, cursorY + step);
+    else if (e.key === 'Enter' || e.key === ' ') triggerSwing(300);
+    else if (e.key === 'Escape' && window.PlayOnTV) window.PlayOnTV.exit();
+  });
+
+  var last = performance.now();
+  function frame(now) {
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (swingCooldown > 0) swingCooldown -= dt;
+    if (swingGlow > 0) swingGlow = Math.max(0, swingGlow - dt * 3.5);
+
+    ctx.fillStyle = '#070d1a';
+    ctx.fillRect(0, 0, W, H);
+
+    // Lightweight background grid (no shadowBlur!)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+    ctx.lineWidth = 1;
+    for (var gx = 0; gx < W; gx += 80) {
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+    }
+    for (var gy = 0; gy < H; gy += 80) {
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+    }
+
+    // Update & draw targets
+    for (var i = 0; i < targets.length; i++) {
+      var t = targets[i];
+      t.x += t.vx * dt; t.y += t.vy * dt;
+      if (t.x < 90 || t.x > W - 90) t.vx = -t.vx;
+      if (t.y < 110 || t.y > H - 100) t.vy = -t.vy;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+      ctx.fillStyle = 'hsla(' + t.hue + ',85%,55%,0.28)';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'hsl(' + t.hue + ',92%,65%)';
+      ctx.stroke();
+    }
+
+    // Update & draw sparks
+    for (var j = sparks.length - 1; j >= 0; j--) {
+      var s = sparks[j];
+      s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+      if (s.life <= 0) { sparks.splice(j, 1); continue; }
+      ctx.globalAlpha = Math.max(0, s.life * 2.2);
+      ctx.fillStyle = s.color;
+      ctx.fillRect(s.x - 4, s.y - 4, 8, 8);
+    }
+    ctx.globalAlpha = 1;
+
+    // Reticle & swing wave
+    if (swingGlow > 0.01) {
+      ctx.beginPath();
+      ctx.arc(cursorX, cursorY, 45 + (1 - swingGlow) * 65, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(250, 204, 21, ' + swingGlow + ')';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(cursorX, cursorY, 26, 0, Math.PI * 2);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cursorX, cursorY, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

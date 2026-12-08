@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1.0, user-scalable=no">
+<title>极光赛道 3D · PlayOnTV 3D Few-Shot</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #060b18; color: #f8fafc; font-family: sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hud {
+    position: fixed; top: 18px; left: 24px; right: 24px;
+    display: flex; justify-content: space-between; pointer-events: none;
+  }
+  .pill {
+    background: rgba(8, 15, 32, 0.85); border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 12px; padding: 10px 18px; font-size: 18px; font-weight: 700;
+  }
+  .pill b { color: #34d399; margin-left: 8px; font-size: 22px; }
+</style>
+</head>
+<body>
+<div class="hud">
+  <div class="pill">距离<b id="dist">0</b> m</div>
+  <div class="pill">倾斜体感 / 遥控器左右键闪避障碍</div>
+</div>
+
+<!-- Offline Chrome-66-safe Three.js & PlayOnTV Motion SDK -->
+<script src="/tv-vendor-three.js"></script>
+<script src="/sdk/motion.js"></script>
+<script>
+(function () {
+  'use strict';
+  var THREE = window.THREE;
+  var distEl = document.getElementById('dist');
+
+  // Android TV Mali-G31 golden setup: 1600x900, antialias=false, Lambert materials, 8x Aniso Mipmap texture
+  var renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' });
+  var dpr = Math.min(1.25, window.devicePixelRatio || 1);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x071226);
+  scene.fog = new THREE.Fog(0x071226, 28, 95);
+
+  var camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.5, 120);
+  camera.position.set(0, 4.2, 8.5);
+  camera.lookAt(0, 1.0, -14);
+
+  scene.add(new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 1.25));
+  var sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  sun.position.set(8, 16, 10);
+  scene.add(sun);
+
+  // Procedural 1024x1024 track texture with 8x Anisotropic Mipmap (crisp lines without MSAA!)
+  var tCan = document.createElement('canvas');
+  tCan.width = 1024; tCan.height = 1024;
+  var tCtx = tCan.getContext('2d');
+  tCtx.fillStyle = '#0e1d3a';
+  tCtx.fillRect(0, 0, 1024, 1024);
+  tCtx.fillStyle = '#38bdf8';
+  tCtx.fillRect(16, 0, 20, 1024);
+  tCtx.fillRect(988, 0, 20, 1024);
+  tCtx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+  for (var y = 0; y < 1024; y += 128) {
+    tCtx.fillRect(341, y, 10, 64);
+    tCtx.fillRect(682, y, 10, 64);
+  }
+  var trackTex = new THREE.CanvasTexture(tCan);
+  trackTex.wrapS = THREE.RepeatWrapping;
+  trackTex.wrapT = THREE.RepeatWrapping;
+  trackTex.repeat.set(1, 14);
+  trackTex.minFilter = THREE.LinearMipmapLinearFilter;
+  trackTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+  var track = new THREE.Mesh(
+    new THREE.PlaneGeometry(12, 160),
+    new THREE.MeshLambertMaterial({ map: trackTex })
+  );
+  track.rotation.x = -Math.PI / 2;
+  track.position.z = -60;
+  scene.add(track);
+
+  // Player glider (low-poly, MeshLambertMaterial)
+  var ship = new THREE.Mesh(
+    new THREE.ConeGeometry(0.85, 2.2, 6),
+    new THREE.MeshLambertMaterial({ color: 0x38bdf8, emissive: 0x0369a1 })
+  );
+  ship.rotation.x = -Math.PI / 2;
+  ship.position.set(0, 0.9, 1.5);
+  scene.add(ship);
+
+  // Reusable obstacle pool (zero per-frame allocations!)
+  var obsGeo = new THREE.BoxGeometry(2.1, 1.8, 1.8);
+  var obsMat = new THREE.MeshLambertMaterial({ color: 0xf43f5e, emissive: 0x4c0519 });
+  var lanes = [-3.6, 0, 3.6];
+  var obstacles = [];
+  for (var i = 0; i < 10; i++) {
+    var m = new THREE.Mesh(obsGeo, obsMat);
+    m.position.set(lanes[i % 3], 0.9, -22 - i * 11);
+    scene.add(m);
+    obstacles.push(m);
+  }
+
+  var targetX = 0, speed = 26, dist = 0;
+
+  if (window.PlayOnTVMotion) {
+    window.PlayOnTVMotion.connect({
+      roles: ['racket'],
+      onFrame: function (role, f) {
+        // Tilt/roll phone or stick left/right to glide across lanes
+        targetX = Math.max(-4.2, Math.min(4.2, f.ay * 5.2));
+      }
+    });
+  }
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') targetX = Math.max(-3.6, targetX - 3.6);
+    else if (e.key === 'ArrowRight') targetX = Math.min(3.6, targetX + 3.6);
+    else if (e.key === 'Escape' && window.PlayOnTV) window.PlayOnTV.exit();
+  });
+
+  window.addEventListener('resize', function () {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  var last = performance.now();
+  function animate(now) {
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    dist += speed * dt;
+    distEl.textContent = String(Math.floor(dist));
+    trackTex.offset.y -= dt * 2.2;
+
+    ship.position.x += (targetX - ship.position.x) * Math.min(1, dt * 10);
+    ship.rotation.z = (ship.position.x - targetX) * 0.14;
+
+    for (var i = 0; i < obstacles.length; i++) {
+      var o = obstacles[i];
+      o.position.z += speed * dt;
+      if (o.position.z > 9) {
+        o.position.z -= 110;
+        o.position.x = lanes[Math.floor(Math.random() * 3)];
+      }
+      if (Math.abs(o.position.z - ship.position.z) < 1.5 && Math.abs(o.position.x - ship.position.x) < 1.5) {
+        dist = 0;
+        o.position.z -= 110;
+      }
+    }
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "id": "fewshot-2d-motion",
+  "name": "霓虹挥拍打靶 (2D模板)",
+  "entry": "index.html",
+  "type": "game"
+}

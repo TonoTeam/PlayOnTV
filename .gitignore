@@ -1,0 +1,10 @@
+.DS_Store
+*.log
+*.tmp
+node_modules/
+tv-app/.gradle/
+tv-app/local.properties
+tv-app/build/
+tv-app/app/build/
+tv-app/protocol/build/
+tv-app/scripts/node_modules/

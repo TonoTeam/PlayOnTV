@@ -1,0 +1,1085 @@
+/* Shared VoiceStick Game Shell — Claude v1.0 UI/UX Design Spec
+ * Restraint, high-contrast dark obsidian surfaces, Stick-Safe adaptive scaling, zero emojis.
+ */
+:root {
+  /* Claude v1.0 Color Tokens */
+  --bg-0: #07090D;
+  --bg-1: #0C1016;
+  --bg-2: #131821;
+  --bg-3: #1B2230;
+  --bg-4: #252E40;
+  --line-1: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.16);
+  --line-3: rgba(255, 255, 255, 0.32);
+  --text-1: #F4F7FB;
+  --text-2: #B4BDCB;
+  --text-3: #8390A3;
+  --text-inv: #05080D;
+  --accent: #2F8CFF;
+  --accent-hi: #6BB0FF;
+  --accent-dim: rgba(47, 140, 255, 0.16);
+  --accent-ink: #04101F;
+  --ok: #2FD17A;
+  --warn: #FFB224;
+  --err: #FF5468;
+  --scrim: rgba(7, 9, 13, 0.78);
+
+  /* Typography & Motion */
+  --font: 'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --t-slow: 320ms;
+  --t-hero: 600ms;
+
+  /* Elevation & Unified Focus Ring */
+  --shadow-card: 0 20px 44px rgba(0, 0, 0, 0.58);
+  --focus-ring: 0 0 0 3px var(--bg-0), 0 0 0 6px var(--text-1), 0 0 24px 6px rgba(47, 140, 255, 0.45);
+
+  /* Design Unit (1920x1080 baseline) */
+  --u: clamp(0.875px, min(100vw / 1920, 100vh / 1080), 2.5px);
+
+  /* Mouse / Touch Menu Scale */
+  --m-bar-h: 56px;
+  --m-btn-h: 44px;
+  --m-btn-w: 96px;
+  --m-btn-fs: 14px;
+  --m-gap: 12px;
+  --m-pill-h: 48px;
+  --m-pill-px: 22px;
+  --m-pill-fs: 15px;
+  --m-cta-h: 56px;
+  --m-cta-fs: 19px;
+  --m-card-w: min(680px, 92vw);
+  --m-card-pad: 32px 36px;
+  --m-row-h: 56px;
+  --m-row-fs: 17px;
+  --m-safe-x: 20px;
+  --m-safe-y: 12px;
+
+  /* Legacy aliases for individual game stylesheets */
+  --vs-bg: var(--bg-0);
+  --vs-panel: rgba(19, 24, 33, 0.88);
+  --vs-border: var(--line-2);
+  --vs-text: var(--text-1);
+  --vs-muted: var(--text-2);
+  --vs-accent: var(--accent);
+  --vs-green: var(--ok);
+  --vs-warn: var(--warn);
+  --vs-danger: var(--err);
+}
+
+.vs-ui {
+  --u: clamp(0.875px, min(100vw / 1920, 100vh / 1080), 2.5px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-0);
+  color: var(--text-1);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 100ms !important;
+  }
+}
+
+/* Keycap Badge: [ 语音键 ] / [ 侧键 ] */
+.vs-key-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-3);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.vs-key-badge.inv {
+  border-color: rgba(5, 8, 13, 0.28);
+  background: rgba(5, 8, 13, 0.08);
+  color: var(--text-inv);
+}
+
+/* ============================================================
+ * Shared TopBar
+ * ============================================================ */
+.vs-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  height: var(--m-bar-h);
+  padding: 0 var(--m-safe-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--m-gap);
+  background: linear-gradient(180deg, rgba(7, 9, 13, 0.92) 0%, rgba(7, 9, 13, 0.68) 72%, rgba(7, 9, 13, 0) 100%);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.vs-top-left,
+.vs-top-right {
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  min-width: 0;
+}
+
+.vs-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vs-game-title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vs-game-sub {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* ============================================================
+ * Shared Buttons & Chips
+ * ============================================================ */
+.vs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--m-btn-h);
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-1);
+  text-decoration: none;
+  font-family: var(--font);
+  font-size: var(--m-btn-fs);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.vs-btn:hover,
+.vs-btn:focus-visible,
+.vs-btn.vs-air-hover {
+  background: #243044;
+  color: #ffffff;
+  border-color: var(--accent-hi);
+  box-shadow: 0 0 0 1px rgba(107, 176, 255, 0.35), 0 6px 18px rgba(0, 0, 0, 0.38);
+  outline: none;
+}
+
+.vs-btn:focus-visible,
+.vs-btn.vs-air-hover {
+  box-shadow: var(--focus-ring);
+}
+
+.vs-btn:active {
+  filter: brightness(0.95);
+}
+
+.vs-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: var(--m-btn-h);
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(19, 24, 33, 0.85);
+  border: 1px solid var(--line-1);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.vs-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--text-3);
+  background: transparent;
+  flex-shrink: 0;
+  transition: background var(--t-base) var(--ease), border-color var(--t-base) var(--ease);
+}
+
+.vs-dot.live {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.vs-dot.warn {
+  border-color: var(--warn);
+  background: var(--warn);
+  animation: vsDotPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes vsDotPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.vs-controls-hint {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(12, 16, 22, 0.86);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line-1);
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.vs-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+}
+
+.vs-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ============================================================
+ * In-Game Start / Result Overlays
+ * ============================================================ */
+.vs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  backdrop-filter: blur(10px);
+  padding: calc(var(--m-bar-h) + 12px) var(--m-safe-x) var(--m-safe-y);
+  overflow-y: auto;
+}
+
+.vs-overlay[hidden] {
+  display: none !important;
+}
+
+.vs-card {
+  width: var(--m-card-w);
+  padding: var(--m-card-pad);
+  border-radius: 20px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+  animation: vsCardEnter var(--t-base) var(--ease);
+}
+
+@keyframes vsCardEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.vs-card h1 {
+  margin: 0 0 10px;
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-1);
+  text-wrap: balance;
+}
+
+html[data-input='stick'] .vs-card h1 {
+  font-size: max(30px, calc(46 * var(--u)));
+}
+
+.vs-card p {
+  margin: 0 0 22px;
+  color: var(--text-2);
+  font-size: 15.5px;
+  line-height: 1.58;
+}
+
+html[data-input='stick'] .vs-card p {
+  font-size: max(16px, calc(24 * var(--u)));
+  margin-bottom: calc(28 * var(--u));
+}
+
+.vs-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: var(--m-cta-h);
+  min-width: 240px;
+  padding: 12px 36px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--text-1);
+  color: var(--text-inv);
+  font-family: var(--font);
+  font-size: var(--m-cta-fs);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: transform var(--t-base) var(--ease), box-shadow var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+
+.vs-primary-btn:hover,
+.vs-primary-btn:focus-visible,
+.vs-primary-btn.vs-air-hover {
+  filter: brightness(1.09);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.vs-primary-btn:active {
+  filter: brightness(0.96);
+}
+
+.vs-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--m-gap);
+  margin-bottom: 24px;
+}
+
+.vs-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--m-pill-h);
+  padding: 10px var(--m-pill-px);
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font-family: var(--font);
+  font-size: var(--m-pill-fs);
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    transform var(--t-base) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+html[data-input='stick'] .vs-chip {
+  border-radius: calc(16 * var(--u));
+}
+
+.vs-chip:hover,
+.vs-chip:focus-visible,
+.vs-chip.vs-air-hover {
+  background: #243044;
+  color: #ffffff;
+  border-color: var(--accent-hi);
+  box-shadow: 0 0 0 1px rgba(107, 176, 255, 0.35), 0 6px 18px rgba(0, 0, 0, 0.35);
+  transform: translateY(-1px) scale(1.02);
+  outline: none;
+}
+
+.vs-chip:focus-visible,
+.vs-chip.vs-air-hover {
+  box-shadow: var(--focus-ring);
+}
+
+/* Selected state distinct from focus ring (both can appear simultaneously) */
+.vs-chip.active {
+  background: var(--text-1);
+  border-color: var(--text-1);
+  color: var(--text-inv);
+}
+
+.vs-chip.active:hover,
+.vs-chip.active:focus-visible,
+.vs-chip.active.vs-air-hover {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: var(--text-inv);
+  box-shadow: var(--focus-ring);
+}
+
+.vs-card .vs-btn {
+  min-height: var(--m-pill-h);
+  padding: 10px 24px;
+  font-size: var(--m-pill-fs);
+  border-radius: 12px;
+}
+
+.vs-hud-box {
+  position: fixed;
+  z-index: 45;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(19, 24, 33, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 720px) {
+  .vs-game-sub,
+  .vs-controls-hint {
+    display: none;
+  }
+}
+
+/* ============================================================
+ * Toast Notification (Left Status Bar, Zero Icons)
+ * ============================================================ */
+.vs-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  min-width: 260px;
+  max-width: min(560px, 90vw);
+  padding: 14px 22px;
+  border-radius: 12px;
+  background: var(--bg-3);
+  border: 1px solid var(--line-2);
+  border-left: 4px solid var(--ok);
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+}
+
+html[data-input='stick'] .vs-toast {
+  padding: 18px 28px;
+  font-size: max(18px, calc(24 * var(--u)));
+}
+
+.vs-toast[hidden] {
+  display: none !important;
+}
+
+/* ============================================================
+ * Universal Side-Button Quick Pause Menu
+ * ============================================================ */
+.vs-quick-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 88;
+  display: grid;
+  place-items: center;
+  padding: var(--m-safe-y) var(--m-safe-x);
+  background: var(--scrim);
+  backdrop-filter: blur(12px);
+}
+
+.vs-quick-overlay[hidden] {
+  display: none !important;
+}
+
+.vs-quick-card {
+  width: min(460px, 92vw);
+  padding: 32px;
+  border-radius: 22px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+  animation: vsCardEnter var(--t-base) var(--ease);
+}
+
+html[data-input='stick'] .vs-quick-card {
+  width: min(calc(720 * var(--u)), 80vw);
+  padding: calc(36 * var(--u));
+  border-radius: calc(24 * var(--u));
+}
+
+.vs-quick-kicker {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+.vs-quick-card h2 {
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+html[data-input='stick'] .vs-quick-card h2 {
+  font-size: max(26px, calc(38 * var(--u)));
+}
+
+.vs-quick-sub {
+  margin: 0 0 24px;
+  font-size: 14px;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vs-quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+html[data-input='stick'] .vs-quick-actions {
+  gap: calc(18 * var(--u));
+}
+
+.vs-quick-actions .vs-primary-btn,
+.vs-qm-btn {
+  width: 100%;
+  min-height: var(--m-row-h);
+  padding: 0 28px;
+  border-radius: 14px;
+  font-size: var(--m-row-fs);
+  font-weight: 600;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.vs-qm-lobby {
+  margin-top: 8px;
+  border-color: rgba(255, 84, 104, 0.45);
+  color: #ffb8c1;
+  background: rgba(255, 84, 104, 0.08);
+}
+
+.vs-qm-lobby:hover,
+.vs-qm-lobby:focus-visible,
+.vs-qm-lobby.vs-air-hover {
+  border-color: var(--err);
+  background: rgba(255, 84, 104, 0.28);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 84, 104, 0.38);
+}
+
+.vs-qm-lobby.is-confirming {
+  border-color: var(--err);
+  background: rgba(255, 84, 104, 0.24);
+  color: var(--text-1);
+}
+
+.vs-qm-confirm-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 6px;
+  width: 100%;
+  background: var(--err);
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+
+.vs-qm-lobby.is-confirming .vs-qm-confirm-bar {
+  animation: vsConfirmDrain 5s linear forwards;
+}
+
+@keyframes vsConfirmDrain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* ============================================================
+ * Fullscreen 3-Step Living-Room Calibration Wizard (Section 5)
+ * Always Stick-Safe Oversized, Pure --bg-0 Canvas
+ * ============================================================ */
+.vs-calib-overlay {
+  --cu: clamp(0.66px, min(100vw / 1920, 100vh / 1080), 2.5px);
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--bg-0);
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: calc(36 * var(--cu)) calc(48 * var(--cu));
+}
+
+.vs-calib-overlay[hidden] {
+  display: none !important;
+}
+
+.vs-calib-back {
+  position: fixed;
+  top: calc(36 * var(--cu));
+  left: calc(64 * var(--cu));
+  z-index: 102;
+  min-height: max(48px, calc(72 * var(--cu)));
+  min-width: max(128px, calc(168 * var(--cu)));
+  padding: 0 calc(22 * var(--cu));
+  border-radius: calc(14 * var(--cu));
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-family: var(--font);
+  font-size: max(16px, calc(24 * var(--cu)));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), transform var(--t-base) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.vs-calib-back:hover,
+.vs-calib-back:focus-visible,
+.vs-calib-back.vs-air-hover {
+  background: var(--bg-3);
+  border-color: var(--line-3);
+  transform: scale(1.03);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.vs-calib-col {
+  width: min(calc(1120 * var(--cu)), 100%);
+  max-width: 1120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: calc(18 * var(--cu));
+}
+
+.vs-calib-progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(12 * var(--cu));
+}
+
+.vs-calib-step-label {
+  font-size: max(16px, calc(26 * var(--cu)));
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.04em;
+}
+
+.vs-calib-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: calc(12 * var(--cu));
+  width: 100%;
+}
+
+.vs-calib-seg {
+  height: max(8px, calc(12 * var(--cu)));
+  border-radius: calc(6 * var(--cu));
+  background: var(--bg-4);
+  overflow: hidden;
+  display: block;
+}
+
+.vs-calib-seg-fill {
+  display: block;
+  height: 100%;
+  width: var(--p, 0%);
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 120ms linear, background var(--t-base) var(--ease);
+}
+
+.vs-calib-seg.is-done .vs-calib-seg-fill {
+  width: 100%;
+  background: var(--text-1);
+}
+
+.vs-calib-title {
+  margin: calc(4 * var(--cu)) 0 0;
+  font-size: max(30px, calc(60 * var(--cu)));
+  line-height: 1.12;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-1);
+}
+
+.vs-calib-hint {
+  margin: 0;
+  font-size: max(18px, calc(30 * var(--cu)));
+  line-height: 1.4;
+  color: var(--text-2);
+  min-height: 1.4em;
+}
+
+.vs-calib-stage {
+  position: relative;
+  width: 100%;
+  min-height: clamp(220px, calc(390 * var(--cu)), 420px);
+  display: grid;
+  place-items: center;
+  margin: calc(4 * var(--cu)) 0;
+}
+
+.vs-calib-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(18 * var(--cu));
+}
+
+.vs-calib-panel[hidden] {
+  display: none !important;
+}
+
+/* Step 1 SVG Level Gauge */
+.vs-calib-svg {
+  width: clamp(220px, calc(370 * var(--cu)), 400px);
+  height: clamp(220px, calc(370 * var(--cu)), 400px);
+  overflow: visible;
+}
+
+/* Step 2 Semicircular Tilt Arc + Hold Bar */
+.vs-calib-arc-svg {
+  width: clamp(290px, calc(460 * var(--cu)), 500px);
+  height: clamp(165px, calc(250 * var(--cu)), 275px);
+  overflow: visible;
+}
+
+.vs-calib-hold-track {
+  width: min(calc(520 * var(--cu)), 86vw);
+  height: max(16px, calc(24 * var(--cu)));
+  border-radius: calc(12 * var(--cu));
+  background: var(--bg-4);
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+}
+
+.vs-calib-hold-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--ok);
+  border-radius: inherit;
+  transition: width 80ms linear;
+}
+
+/* Step 3 4-Way Self-Test Target Pad */
+.vs-calib-pad-wrap {
+  position: relative;
+  width: clamp(260px, calc(430 * var(--cu)), 460px);
+  height: clamp(260px, calc(430 * var(--cu)), 460px);
+  display: grid;
+  place-items: center;
+}
+
+.vs-calib-dir {
+  position: absolute;
+  font-size: max(18px, calc(24 * var(--cu)));
+  font-weight: 700;
+  color: var(--text-3);
+  transition: color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+
+.vs-calib-dir.lit {
+  color: var(--text-1);
+  transform: scale(1.12);
+}
+
+.vs-calib-dir-n { top: 0; left: 50%; transform: translateX(-50%); }
+.vs-calib-dir-n.lit { transform: translateX(-50%) scale(1.12); }
+.vs-calib-dir-s { bottom: 0; left: 50%; transform: translateX(-50%); }
+.vs-calib-dir-s.lit { transform: translateX(-50%) scale(1.12); }
+.vs-calib-dir-w { left: 0; top: 50%; transform: translateY(-50%); }
+.vs-calib-dir-w.lit { transform: translateY(-50%) scale(1.12); }
+.vs-calib-dir-e { right: 0; top: 50%; transform: translateY(-50%); }
+.vs-calib-dir-e.lit { transform: translateY(-50%) scale(1.12); }
+
+/* Large Tabular Readout */
+.vs-calib-read {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: calc(14 * var(--cu));
+  min-height: max(48px, calc(84 * var(--cu)));
+  line-height: 1;
+}
+
+.vs-calib-read-num {
+  font-size: max(42px, calc(84 * var(--cu)));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+  transition: color var(--t-fast) var(--ease);
+}
+
+.vs-calib-read-num.is-ok {
+  color: var(--ok);
+}
+
+.vs-calib-read-num.is-warn {
+  color: var(--warn);
+}
+
+.vs-calib-read-sub {
+  font-size: max(18px, calc(34 * var(--cu)));
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* Bottom Action Bar */
+.vs-calib-actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: calc(20 * var(--cu));
+  margin-top: calc(4 * var(--cu));
+}
+
+.vs-calib-cta {
+  flex: 2;
+  width: 100%;
+  height: max(64px, calc(108 * var(--cu)));
+  padding: 0 calc(32 * var(--cu));
+  border-radius: calc(20 * var(--cu));
+  border: 0;
+  background: var(--text-1);
+  color: var(--text-inv);
+  font-family: var(--font);
+  font-size: max(20px, calc(34 * var(--cu)));
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(16 * var(--cu));
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.vs-calib-cta:hover,
+.vs-calib-cta:focus-visible,
+.vs-calib-cta.vs-air-hover {
+  background: #ffffff;
+  color: var(--text-inv);
+  box-shadow: var(--focus-ring);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.vs-calib-cta:active {
+  transform: scale(0.985);
+}
+
+.vs-calib-cta[aria-disabled='true'],
+.vs-calib-cta[aria-disabled='true']:hover {
+  background: var(--bg-3);
+  color: var(--text-3);
+  transform: none;
+  box-shadow: none;
+}
+
+.vs-calib-cta[aria-disabled='true'] .vs-key-badge.inv {
+  border-color: var(--line-2);
+  background: transparent;
+  color: var(--text-3);
+}
+
+.vs-calib-cta.is-ready {
+  animation: vsCalibPulse 1.6s ease-out infinite;
+}
+
+.vs-calib-cta.is-shake {
+  animation: vsCalibShake 160ms linear;
+}
+
+.vs-calib-sec-btn {
+  flex: 1;
+  height: max(64px, calc(108 * var(--cu)));
+  padding: 0 calc(24 * var(--cu));
+  border-radius: calc(20 * var(--cu));
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-family: var(--font);
+  font-size: max(18px, calc(28 * var(--cu)));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.vs-calib-sec-btn:hover,
+.vs-calib-sec-btn:focus-visible,
+.vs-calib-sec-btn.vs-air-hover {
+  background: #243044;
+  color: #ffffff;
+  border-color: var(--accent-hi);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+/* On single-action steps (Step 1 & 2, when retry button is hidden), show a clean voice-key prompt instead of a bulky button */
+.vs-calib-cta-row:has(.vs-calib-sec-btn[hidden]) .vs-calib-cta {
+  width: auto;
+  height: auto;
+  padding: 14px 28px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-1);
+  font-size: max(18px, calc(26 * var(--cu)));
+  font-weight: 600;
+}
+
+.vs-calib-cta-row:has(.vs-calib-sec-btn[hidden]) .vs-calib-cta .vs-key-badge.inv {
+  background: var(--text-1);
+  border-color: var(--text-1);
+  color: var(--text-inv);
+  padding: 4px 12px;
+}
+
+.vs-calib-cta-row:has(.vs-calib-sec-btn[hidden]) .vs-calib-cta:hover {
+  background: #243044;
+  color: #ffffff;
+  border-color: var(--accent-hi);
+}
+
+.vs-calib-sec-btn[hidden] {
+  display: none !important;
+}
+
+.vs-calib-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 44px;
+}
+
+.vs-calib-sub-row[hidden] {
+  display: none !important;
+}
+
+.vs-calib-ghost-btn {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 10px;
+  border: 1px solid var(--line-1);
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: max(14px, calc(20 * var(--cu)));
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+
+.vs-calib-ghost-btn:hover,
+.vs-calib-ghost-btn:focus-visible,
+.vs-calib-ghost-btn.vs-air-hover {
+  color: #ffffff;
+  border-color: var(--accent-hi);
+  background: #243044;
+  outline: none;
+}
+
+.vs-calib-ghost-btn[hidden] {
+  display: none !important;
+}
+
+@keyframes vsCalibPulse {
+  0% { box-shadow: 0 0 0 0 rgba(244, 247, 251, 0.30); }
+  100% { box-shadow: 0 0 0 calc(16 * var(--cu)) rgba(244, 247, 251, 0); }
+}
+
+@keyframes vsCalibShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+
+@media (max-width: 720px) {
+  .vs-calib-back {
+    position: static;
+    align-self: flex-start;
+    margin-bottom: 4px;
+  }
+  .vs-calib-actions {
+    flex-direction: column;
+  }
+  .vs-calib-sec-btn,
+  .vs-calib-cta {
+    width: 100%;
+    flex: none;
+    height: 60px;
+  }
+}
+
+/* MotionV2 / 2P active toggle button state */
+.vs-btn.is-v2 {
+  background: rgba(47, 209, 122, 0.16);
+  border-color: rgba(47, 209, 122, 0.55);
+  color: #4ADE80;
+}
+.vs-btn.is-v2:hover {
+  background: rgba(47, 209, 122, 0.28);
+  border-color: #2FD17A;
+  color: #FFFFFF;
+}

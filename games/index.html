@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN" data-input="mouse">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VOICESTICK GAMES · 体感游戏大厅</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2307090D'/%3E%3Crect x='7' y='11' width='18' height='10' rx='3' fill='none' stroke='%232F8CFF' stroke-width='2.5'/%3E%3C/svg%3E" />
+  <link rel="preload" as="image" href="./assets/covers/tennis.jpg" fetchpriority="high" />
+  <link rel="stylesheet" href="./shared/game-shell.css" />
+  <link rel="stylesheet" href="./shared/lobby.css" />
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner vs-container">
+      <a class="brand" href="#top" aria-label="VoiceStick Games 首页">
+        <span class="brand-wordmark">
+          <strong>VOICESTICK</strong>
+          <span class="brand-wordmark-sub">GAMES</span>
+        </span>
+      </a>
+
+      <div class="topbar-actions">
+        <button class="ctrl-btn" id="btn-air-mouse" type="button" title="开启后可用 VoiceStick 陀螺仪当客厅空中鼠标选游戏，关闭立刻交还语音输入">
+          <span class="led" id="air-mouse-dot" aria-hidden="true"></span>
+          <span id="air-mouse-text">体感鼠标：关</span>
+        </button>
+        <button class="ctrl-btn" id="btn-air-tune" type="button" aria-expanded="false" aria-controls="tune-drawer" title="实时微调体感鼠标灵敏度与查看角速度">
+          手感调优
+        </button>
+        <button class="ctrl-btn" id="btn-lobby-calib" type="button" title="任意握姿 3 步校准（不限充电口朝向，全站通用）">
+          握姿校准
+        </button>
+        <button class="status-pill" id="status-pill" type="button" aria-expanded="false" aria-controls="device-popover">
+          <span class="led" id="status-dot" aria-hidden="true"></span>
+          <span id="status-text">连接中</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <aside class="popover-panel device-popover" id="device-popover" hidden aria-label="硬件连接详情">
+    <div class="popover-head">
+      <strong id="device-title">等待连接本机 VoiceStick App</strong>
+      <button class="popover-close" id="btn-device-close" type="button" aria-label="关闭硬件面板">关闭</button>
+    </div>
+    <p class="popover-desc" id="device-desc">支持 6 轴 VoiceStick（如 StickS3）。无设备时全部游戏均支持键盘/鼠标直接试玩。</p>
+    <div class="device-chips" id="device-chips">
+      <span class="device-chip empty">检测中</span>
+    </div>
+    <div class="popover-actions">
+      <button class="ctrl-btn sm" id="btn-popover-reconnect" type="button">重新连接</button>
+      <button class="ctrl-btn sm" id="btn-popover-calib" type="button">校准握姿</button>
+    </div>
+  </aside>
+
+  <aside class="popover-panel tune-drawer" id="tune-drawer" hidden aria-label="体感鼠标手感调优">
+    <div class="popover-head">
+      <strong>体感鼠标手感调优</strong>
+      <button class="popover-close" id="btn-tune-close" type="button" aria-label="关闭手感调优">关闭</button>
+    </div>
+    <p class="popover-sub">1:1 角度映射 + 1-Euro 自适应低延迟滤波</p>
+    <div class="tune-presets">
+      <button class="tune-chip" data-preset="precise" type="button">全身大摆</button>
+      <button class="tune-chip active" data-preset="balanced" type="button">运动大摆</button>
+      <button class="tune-chip" data-preset="agile" type="button">轻快灵动</button>
+      <button class="tune-chip warn" id="btn-reset-grip" type="button">重置握姿</button>
+    </div>
+    <div class="tune-sliders">
+      <label>
+        <span>左右灵敏度 <strong id="tune-x-val">20</strong> px/°</span>
+        <input id="tune-x" type="range" min="10" max="60" step="1" value="20" />
+      </label>
+      <label>
+        <span>上下灵敏度 <strong id="tune-y-val">16</strong> px/°</span>
+        <input id="tune-y" type="range" min="8" max="50" step="1" value="16" />
+      </label>
+    </div>
+    <div class="tune-checks">
+      <label class="tune-check"><input id="tune-inv-x" type="checkbox" /> 左右反转</label>
+      <label class="tune-check"><input id="tune-inv-y" type="checkbox" /> 上下反转</label>
+    </div>
+    <div class="tune-live" id="tune-live">实时：左右 0°/s · 上下 0°/s · 0Hz</div>
+  </aside>
+
+  <main class="page" id="top">
+    <div class="vs-container banners-wrap">
+      <div class="banner warn" id="browser-banner" hidden></div>
+      <div class="banner info" id="auth-banner" hidden>
+        <div class="banner-body" id="auth-banner-text"></div>
+        <button class="banner-btn" id="auth-retry-btn" type="button" hidden>重新连接</button>
+      </div>
+    </div>
+
+    <section class="hero-section vs-container" aria-label="精选推荐">
+      <div class="hero-spotlight" id="hero-spotlight" tabindex="0">
+        <div class="hero-stage">
+          <img class="hero-img is-active" id="hero-img-a" src="./assets/covers/tennis.jpg" alt="" fetchpriority="high" decoding="async" />
+          <img class="hero-img" id="hero-img-b" alt="" decoding="async" />
+          <div class="hero-scrim" aria-hidden="true"></div>
+        </div>
+
+        <a class="hero-hit" id="hero-hit" href="./tennis/" aria-label="进入 阳光海滨网球赛"></a>
+
+        <div class="hero-content" id="hero-content">
+          <div class="hero-eyebrow"><span class="eyebrow-bar" aria-hidden="true"></span><span id="hero-eyebrow-text">精选旗舰</span></div>
+          <h1 class="hero-title" id="hero-title">阳光海滨网球赛</h1>
+          <p class="hero-desc" id="hero-desc">单手持拍挥击正手、反手、上旋、切削与高压扣杀，支持简单 / 中等 / 困难三档 AI 对手、挥拍灵敏度调节与全程体感遥控。</p>
+          <div class="hero-meta" id="hero-meta">
+            <span class="meta-badge">3D</span>
+            <span class="meta-badge">6 轴体感</span>
+            <span class="meta-badge">单人 / 键鼠可玩</span>
+          </div>
+          <div class="hero-actions">
+            <a class="hero-cta" id="hero-cta" href="./tennis/">开始游戏</a>
+            <button class="hero-secondary" id="hero-next-btn" type="button" hidden>
+              <span>下一款精选</span>
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 8h9M8.5 3.5 13 8l-4.5 4.5" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-progress" id="hero-progress" role="tablist" aria-label="精选切换"></div>
+      </div>
+    </section>
+
+    <section class="recent-section vs-container" id="recent-section" hidden aria-label="最近游玩">
+      <div class="section-bar">
+        <h2 class="section-title">最近游玩</h2>
+        <span class="section-hint">按游玩时间排序</span>
+      </div>
+      <ul class="recent-row" id="recent-row"></ul>
+    </section>
+
+    <div class="category-sticky" id="category-sticky">
+      <div class="category-inner vs-container">
+        <nav class="category-bar" id="category-bar" aria-label="游戏分类">
+          <button class="cat-pill active" data-cat="all" type="button">全部游戏</button>
+          <button class="cat-pill" data-cat="footwork" type="button">步法与实验</button>
+          <button class="cat-pill" data-cat="action" type="button">动作与球类</button>
+          <button class="cat-pill" data-cat="release" type="button">投掷与蓄力</button>
+          <button class="cat-pill" data-cat="tilt" type="button">竞速与倾角</button>
+          <button class="cat-pill" data-cat="rhythm" type="button">节奏与双持</button>
+        </nav>
+        <div class="cat-count" id="cat-count">21 款</div>
+      </div>
+    </div>
+
+    <section class="catalog-section vs-container" aria-label="全部游戏">
+      <ul class="games-grid vs-grid" id="games-grid"></ul>
+    </section>
+
+    <footer class="footer vs-container">
+      <div class="footer-meta">
+        <span>VoiceStick Open Motion Interface</span>
+        <span class="sep" aria-hidden="true">·</span>
+        <code>ws://127.0.0.1:47892</code>
+        <span class="sep" aria-hidden="true">·</span>
+        <span class="key-badge">[ 语音键 ]</span><span>确认</span>
+        <span class="key-badge">[ 侧键 ]</span><span>返回</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://78.github.io/voicestick/" target="_blank" rel="noopener">VoiceStick Website</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://github.com/78/voicestick/blob/main/docs/protocol.md" target="_blank" rel="noopener">开放接口文档</a>
+      </div>
+    </footer>
+  </main>
+
+  <div class="lobby-toast-stack" id="lobby-toast-stack" aria-live="polite"></div>
+
+  <script>
+    if (window.location.protocol === 'file:') {
+      const b = document.getElementById('browser-banner');
+      if (b) {
+        b.hidden = false;
+        b.innerHTML = '<div class="banner-body"><strong>检测到 file:// 协议直接打开，浏览器会拦截 ES 模块脚本</strong><br/>请通过本地 HTTP 地址访问：<code>http://127.0.0.1:8788/</code>（或运行 <code>./start-server.command</code>）。</div>';
+      }
+    }
+  </script>
+  <script type="module" src="./shared/lobby.js"></script>
+</body>
+</html>

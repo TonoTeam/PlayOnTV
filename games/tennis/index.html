@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceStick Tennis · 阳光海滨公开赛</title>
+  <link rel="stylesheet" href="./src/match/match.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="menu-open">
+  <div id="viewport"></div>
+  <div class="split-divider" id="split-divider" hidden></div>
+
+  <!-- Top-Center Broadcast Scoreboard (clean single strip during match; zero corner clutter) -->
+  <header class="hud-top">
+    <div class="scoreboard-bar" id="scoreboard-pill" hidden>
+      <div class="score-team-side p1">
+        <span class="team-bar p1"></span>
+        <span class="team you" id="team-label-you">YOU</span>
+        <strong class="score-game-num" id="games-you">0</strong>
+      </div>
+      <div class="score-points">
+        <strong id="pts-you">0</strong>
+        <span class="dash">:</span>
+        <strong id="pts-ai">0</strong>
+      </div>
+      <div class="score-team-side p2">
+        <strong class="score-game-num" id="games-ai">0</strong>
+        <span class="team ai" id="team-label-ai">AI</span>
+        <span class="team-bar p2"></span>
+      </div>
+      <div class="score-divider"></div>
+      <div class="score-meta" id="set-label">
+        <span class="diff-tag" id="hud-diff-label">中等</span>
+        <span class="meta-dot">·</span>
+        <span class="rally-label">连拍 <strong id="rally-count">0</strong></span>
+      </div>
+      <button class="score-menu-btn" id="btn-menu" type="button" title="菜单 (侧键 / 返回 / Esc)" aria-label="打开菜单">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+        </svg>
+        <span>菜单</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Top-Center WebSocket Connection Alert Banner (only shown on disconnect/auth prompt) -->
+  <div class="ws-alert-banner" id="ws-alert-banner" hidden>
+    <span class="ws-alert-dot"></span>
+    <span id="ws-alert-text">与本机 VoiceStick 连接已断开，正在重连…</span>
+    <button class="ws-alert-btn" id="ws-alert-retry" type="button">立即重连</button>
+  </div>
+
+  <!-- Unified Left Sidebar Drawer (Grip / Difficulty / Pause + Sound / Recenter / Dev) -->
+  <div class="sidebar-overlay vs-overlay" id="sidebar-overlay">
+    <div class="sidebar-scrim" id="sidebar-scrim"></div>
+    <aside class="sidebar-drawer" id="game-sidebar" role="dialog" aria-label="网球游戏菜单">
+      <div class="sidebar-header">
+        <div class="sidebar-kicker" id="grip-kicker">STEP 1 / 2 · 对战准备</div>
+        <h1 class="sidebar-title" id="grip-title">网球对战准备</h1>
+        <div class="sidebar-status-line" id="grip-status">
+          <span class="status-dot" id="sidebar-status-dot"></span>
+          <span class="status-text" id="sidebar-status-text">正在连接本机 VoiceStick…</span>
+        </div>
+      </div>
+
+      <div class="sidebar-body" id="sidebar-body">
+        <!-- View 1: Mode & Grip Setup -->
+        <section class="sidebar-view" id="stage-grip">
+          <div class="sidebar-section">
+            <div class="sidebar-section-label">对战模式</div>
+            <div class="mode-toggle-group" id="mode-toggle-group" role="tablist" aria-label="对战模式">
+              <button class="mode-toggle-btn active" data-mode="1p" data-nav-item data-nav-group="mode" type="button">单人 vs AI</button>
+              <button class="mode-toggle-btn" data-mode="2p" data-nav-item data-nav-group="mode" type="button">双人分屏 1P/2P</button>
+            </div>
+          </div>
+
+          <div class="sidebar-section" id="grip-guide-1p">
+            <div class="sidebar-section-label">握拍姿势</div>
+            <div class="grip-tips-list">
+              <div class="grip-tip-row">
+                <span class="grip-num">1</span>
+                <span>右手握住手柄（充电口朝下），拇指轻放正面<strong>语音键</strong></span>
+              </div>
+              <div class="grip-tip-row">
+                <span class="grip-num">2</span>
+                <span>现在即可空挥正反手观察右侧球拍，确认后继续</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-section" id="p2-bind-panel" hidden>
+            <div class="sidebar-section-label">分屏手柄状态</div>
+            <div class="p2-bind-list">
+              <div class="p2-bind-row p1">
+                <div class="p2-row-head">
+                  <span class="p2-row-tag p1">1P · 左屏</span>
+                  <span class="sensor-dot" id="p1-bind-dot"></span>
+                </div>
+                <div class="p2-row-dev" id="p1-bind-text">等待 1P VoiceStick…</div>
+              </div>
+              <div class="p2-bind-row p2">
+                <div class="p2-row-head">
+                  <span class="p2-row-tag p2">2P · 右屏</span>
+                  <span class="sensor-dot" id="p2-bind-dot"></span>
+                </div>
+                <div class="p2-row-dev" id="p2-bind-text">等待 2P VoiceStick…</div>
+              </div>
+            </div>
+            <button class="sidebar-list-btn" id="btn-swap-sticks" data-nav-item type="button">
+              <span>互换 1P / 2P 手柄</span>
+              <span class="row-hint">⇄</span>
+            </button>
+          </div>
+
+          <div class="sidebar-primary-stack">
+            <button class="sidebar-primary-btn vs-primary-btn" id="btn-grip-confirm" data-nav-item type="button">
+              <span id="grip-confirm-label">下一步 · 选择难度</span>
+              <span class="key-pill">语音键 / OK</span>
+            </button>
+            <button class="sidebar-list-btn subtle" id="btn-grip-lobby" data-nav-item type="button">
+              <span>返回游戏大厅</span>
+              <span class="row-hint">侧键 / 返回</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- View 2: Difficulty & Swing Sensitivity -->
+        <section class="sidebar-view" id="stage-difficulty" hidden>
+          <div class="sidebar-section">
+            <div class="sidebar-section-label">对手难度</div>
+            <div class="diff-list" id="diff-cards">
+              <button class="diff-row" data-diff="casual" data-nav-item type="button">
+                <div class="diff-row-main">
+                  <span class="diff-row-name">简单</span>
+                  <span class="diff-row-code">EASY</span>
+                </div>
+                <div class="diff-row-desc">节奏轻松 · 适合热身熟悉挥拍</div>
+              </button>
+              <button class="diff-row selected" data-diff="pro" data-nav-item type="button">
+                <div class="diff-row-main">
+                  <span class="diff-row-name">中等</span>
+                  <span class="diff-row-code rec">推荐</span>
+                </div>
+                <div class="diff-row-desc">攻防均衡 · 真实对抗节奏</div>
+              </button>
+              <button class="diff-row" data-diff="ace" data-nav-item type="button">
+                <div class="diff-row-main">
+                  <span class="diff-row-name">困难</span>
+                  <span class="diff-row-code">HARD</span>
+                </div>
+                <div class="diff-row-desc">职业水准 · 极速大角度回球</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="sidebar-section" data-sens-group>
+            <div class="sens-head">
+              <span class="sidebar-section-label inline">挥拍灵敏度</span>
+              <strong class="swing-sens-val" data-sens-val>380 °/s</strong>
+            </div>
+            <div class="swing-sens-presets">
+              <button class="swing-sens-btn" data-thresh="260" data-nav-item data-nav-group="sens-diff" type="button">轻挥 260</button>
+              <button class="swing-sens-btn active" data-thresh="380" data-nav-item data-nav-group="sens-diff" type="button">标准 380</button>
+              <button class="swing-sens-btn" data-thresh="500" data-nav-item data-nav-group="sens-diff" type="button">大力 500</button>
+            </div>
+            <input class="swing-sens-slider" data-sens-slider data-nav-item type="range" min="220" max="600" step="10" value="380" aria-label="挥拍触发阈值" />
+          </div>
+
+          <div class="sidebar-primary-stack">
+            <button class="sidebar-primary-btn vs-primary-btn" id="btn-diff-start" data-nav-item type="button">
+              <span>开始比赛</span>
+              <span class="btn-arrow">▶</span>
+            </button>
+            <button class="sidebar-list-btn subtle" id="btn-diff-back" data-nav-item type="button">
+              <span>← 返回上一步</span>
+              <span class="row-hint">侧键 / 返回</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- View 3: In-Game Pause Menu -->
+        <section class="sidebar-view" id="stage-pause" hidden>
+          <div class="sidebar-section">
+            <div class="sidebar-section-label">比赛操作</div>
+            <div class="pause-menu-list" id="pause-menu-list"></div>
+          </div>
+
+          <div class="sidebar-section" data-sens-group>
+            <div class="sens-head">
+              <span class="sidebar-section-label inline">挥拍灵敏度</span>
+              <strong class="swing-sens-val" data-sens-val>380 °/s</strong>
+            </div>
+            <div class="swing-sens-presets">
+              <button class="swing-sens-btn" data-thresh="260" data-nav-item data-nav-group="sens-pause" type="button">轻挥 260</button>
+              <button class="swing-sens-btn active" data-thresh="380" data-nav-item data-nav-group="sens-pause" type="button">标准 380</button>
+              <button class="swing-sens-btn" data-thresh="500" data-nav-item data-nav-group="sens-pause" type="button">大力 500</button>
+            </div>
+            <input class="swing-sens-slider" data-sens-slider data-nav-item type="range" min="220" max="600" step="10" value="380" aria-label="挥拍触发阈值" />
+          </div>
+        </section>
+
+        <!-- Unified Utilities Section (Sound, Recenter, Dev Studio, Save Log - moved from screen corners!) -->
+        <section class="sidebar-section sidebar-utils" id="sidebar-utils">
+          <div class="sidebar-section-label">快捷工具</div>
+          <div class="sidebar-util-grid">
+            <button class="sidebar-util-btn" id="btn-mute" data-nav-item data-nav-group="utils-row1" type="button" title="开关音效">
+              <span class="util-icon" id="mute-icon">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+              </span>
+              <span id="mute-label">音效：开启</span>
+            </button>
+            <button class="sidebar-util-btn" id="btn-recenter" data-nav-item data-nav-group="utils-row1" type="button" title="回正球拍 & 校准握姿 (R)">
+              <span class="util-icon">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="7"></circle>
+                  <line x1="12" y1="2" x2="12" y2="6"></line>
+                  <line x1="12" y1="18" x2="12" y2="22"></line>
+                  <line x1="2" y1="12" x2="6" y2="12"></line>
+                  <line x1="18" y1="12" x2="22" y2="12"></line>
+                </svg>
+              </span>
+              <span>回正球拍</span>
+            </button>
+          </div>
+          <div class="sidebar-util-grid single-or-pair" id="sidebar-dev-row">
+            <a class="sidebar-util-btn" id="btn-dev-studio" data-nav-item data-nav-group="utils-row2" href="./studio.html" title="开发者动作校准与采集工作室">
+              <span class="util-icon">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3"></circle>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"></path>
+                </svg>
+              </span>
+              <span>校准工作室 Dev</span>
+            </a>
+            <button class="sidebar-util-btn" id="btn-save-log" data-nav-item data-nav-group="utils-row2" type="button" title="保存本局诊断日志到本机" hidden>
+              <span>导出日志 (<span id="log-count">0</span>)</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-foot-controls">方向键 / 手柄 / 鼠标选定 · 返回或侧键切菜单</div>
+        <div class="sidebar-kb-hint" id="kb-hint" hidden>键盘试玩：空格 发球/正手 · F 反手 · Q 上旋 · E 切削 · Esc 菜单</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Center Broadcast Callout -->
+  <div class="callout-banner" id="callout-banner" hidden>
+    <div class="callout-main" id="callout-main">WINNER!</div>
+    <div class="callout-sub" id="callout-sub">正手斜线 · 128 km/h</div>
+  </div>
+
+  <!-- Bottom-Center Live Action Prompt (1P in 1P mode; Left half in 2P Split-Screen) -->
+  <div class="action-prompt" id="action-prompt" hidden>
+    <span id="prompt-text">正在连接 VoiceStick…</span>
+  </div>
+
+  <!-- Player 2 Live Action Prompt (Right half in 2P Split-Screen only) -->
+  <div class="action-prompt p2" id="action-prompt-p2" hidden>
+    <span id="prompt-text-p2">2P 准备就绪</span>
+  </div>
+
+  <!-- Broadcast-Grade 1P HUD Telemetry Card (Bottom-Left) -->
+  <aside class="telemetry-card p1" id="telemetry-card-p1">
+    <div class="tele-accent p1"></div>
+    <div class="tele-content">
+      <div class="tele-top-row">
+        <span class="tele-player-tag p1">1P</span>
+        <span class="tele-sep"></span>
+        <span class="shot-badge" id="shot-badge">READY</span>
+        <span class="timing-tag" id="timing-tag"></span>
+      </div>
+      <div class="shot-speed-row">
+        <strong id="shot-speed">--</strong>
+        <span class="unit">km/h</span>
+      </div>
+      <div class="sensor-row">
+        <span class="sensor-dot" id="sensor-dot"></span>
+        <span class="sensor-name" id="sensor-status">连接中…</span>
+        <span class="model-tag" id="model-tag">个人模型</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Broadcast-Grade 2P HUD Telemetry Card (Bottom-Right, 2P Split-Screen only) -->
+  <aside class="telemetry-card p2" id="telemetry-card-p2" hidden>
+    <div class="tele-accent p2"></div>
+    <div class="tele-content">
+      <div class="tele-top-row">
+        <span class="tele-player-tag p2">2P</span>
+        <span class="tele-sep"></span>
+        <span class="shot-badge" id="shot-badge-p2">READY</span>
+        <span class="timing-tag" id="timing-tag-p2"></span>
+      </div>
+      <div class="shot-speed-row">
+        <strong id="shot-speed-p2">--</strong>
+        <span class="unit">km/h</span>
+      </div>
+      <div class="sensor-row">
+        <span class="sensor-dot" id="sensor-dot-p2"></span>
+        <span class="sensor-name" id="sensor-status-p2">等待 2P 设备</span>
+      </div>
+    </div>
+  </aside>
+
+  <script type="module" src="./src/match/game.js"></script>
+</body>
+</html>

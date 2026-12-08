@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PlayOnTV</string>
+    <string name="game_status_hint">按返回键管理手柄</string>
+    <string name="btn_resume_game">继续游戏</string>
+    <string name="btn_connect_controller">连接手柄</string>
+    <string name="btn_back_to_lobby">← 返回大厅</string>
+    <string name="title_controller_connection">手柄连接</string>
+    <string name="btn_enable_bluetooth">开启蓝牙</string>
+    <string name="btn_scan_controllers">扫描手柄</string>
+    <string name="phone_lan_placeholder">手机接入  ws://--:47893 · udp://:47894</string>
+    <string name="section_connected">已连接</string>
+    <string name="section_available_controllers">可用手柄</string>
+    <string name="controller_item_with_meta">%1$s  ·  %2$s</string>
+    <string name="controller_scanned_bonded">%1$s  ·  已配对</string>
+    <string name="controller_scanned_pairing">%1$s  ·  配对中</string>
+    <string name="debug_reporter_title">问题标注与上报 (DEBUG · %1$s)</string>
+    <string name="debug_reporter_status_attached">已自动附带设备信息 + 最近 %1$d 条埋点</string>
+</resources>

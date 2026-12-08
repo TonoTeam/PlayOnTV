@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceStick Tennis · 体感校准与动作采集工作室</title>
+  <link rel="stylesheet" href="./src/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <!-- Top Bar: 3-Step Flow + Connection Pill -->
+  <header class="top-bar">
+    <div class="brand-pill">
+      <span class="brand-dot" id="ws-dot"></span>
+      <span class="brand-title">Tennis</span>
+      <span class="brand-sub" id="conn-status">连接中…</span>
+    </div>
+
+    <nav class="stepper" aria-label="开局流程">
+      <button class="step-item active" data-step="1" id="step-btn-1">
+        <span class="step-num">1</span>
+        <span class="step-text">绑定设备</span>
+        <span class="step-badge" id="step-badge-1"></span>
+      </button>
+      <div class="step-arrow">›</div>
+      <button class="step-item" data-step="2" id="step-btn-2">
+        <span class="step-num">2</span>
+        <span class="step-text">握姿校准</span>
+        <span class="step-badge" id="step-badge-2"></span>
+      </button>
+      <div class="step-arrow">›</div>
+      <button class="step-item" data-step="3" id="step-btn-3">
+        <span class="step-num">3</span>
+        <span class="step-text">挥拍开练</span>
+        <span class="step-badge" id="step-badge-3"></span>
+      </button>
+      <div class="step-arrow">›</div>
+      <button class="step-item" data-step="4" id="step-btn-4">
+        <span class="step-num">4</span>
+        <span class="step-text" id="step-4-label">动作采集</span>
+        <span class="step-badge" id="step-badge-4"></span>
+      </button>
+    </nav>
+
+    <div class="top-actions">
+      <a class="glass-btn" href="../" style="text-decoration:none;">🎮 大厅</a>
+      <a class="glass-btn accent" href="./index.html" style="text-decoration:none;">🏟 返回比赛</a>
+      <button class="glass-btn" id="btn-camera-view" title="切换 3D 观察视角">🎥 斜后</button>
+      <button class="glass-btn" id="btn-sim-mode" title="无硬件模拟传感器">模拟</button>
+      <button class="glass-btn" id="btn-mute" title="开关节拍音效">🔊</button>
+      <button class="glass-btn" id="btn-save-dataset" title="保存当前采集的数据集到本机">💾 保存 (<span id="saved-count">0</span>)</button>
+    </div>
+  </header>
+
+  <!-- Center Floating Guidance Banner (Onboarding + Live Drill Phase) -->
+  <section class="center-overlay" id="onboarding-panel">
+    <div class="onboarding-card">
+      <div class="onboarding-kicker" id="ob-kicker">STEP 1 / 3 · 设备定位</div>
+      <h1 class="onboarding-title" id="ob-title">拿稳 VoiceStick，轻挥一次绑定为球拍</h1>
+      <p class="onboarding-desc" id="ob-desc">
+        系统正在监听已连接的 6 轴设备。挥动你要当球拍的 StickS3，会自动点亮并进入下一步。
+      </p>
+
+      <div class="onboarding-progress-wrap" id="ob-progress-wrap" hidden>
+        <div class="onboarding-progress-bar" id="ob-progress-bar"></div>
+      </div>
+
+      <div class="device-list" id="device-list"></div>
+
+      <div class="onboarding-actions">
+        <button class="primary-btn" id="ob-primary-btn">重新挥拍识别</button>
+        <button class="secondary-btn" id="ob-secondary-btn">进入模拟体验</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Studio Left Drawer: Curriculum & Pack Selector (visible in Step 4) -->
+  <aside class="studio-drawer" id="studio-drawer" hidden>
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title">动作采集课表</div>
+        <div class="drawer-sub" id="dataset-summary">已采 0 条有效 · 0 条疑似异常</div>
+      </div>
+      <button class="icon-btn" id="btn-toggle-drawer" title="收起/展开课表">◀</button>
+    </div>
+
+    <div class="pack-tabs" id="pack-tabs"></div>
+    <div class="drill-list" id="drill-list"></div>
+
+    <div class="drawer-footer">
+      <button class="secondary-btn full" id="btn-download-jsonl">⬇ 导出 JSONL 备份</button>
+    </div>
+  </aside>
+
+  <!-- Studio Top-Center Active Action Hero HUD (Large readable text for standing distance!) -->
+  <section class="phase-hud" id="phase-hud" hidden>
+    <div class="phase-hero-row">
+      <div class="phase-hero-main">
+        <h2 class="phase-drill-name" id="hud-drill-name">正手斜线</h2>
+        <span class="direction-badge" id="hud-direction-badge">斜线 · 打向对面左角 ↖</span>
+      </div>
+      <div class="phase-rep-pill" id="hud-rep-pill">0 / 8</div>
+    </div>
+    <div class="phase-timeline" id="phase-timeline"></div>
+    <div class="phase-live-cue" id="hud-live-cue">按正面语音键开始采集</div>
+  </section>
+
+  <!-- Big Countdown / Rep Flash -->
+  <div class="countdown-flash" id="countdown-flash" hidden>3</div>
+
+  <!-- Bottom HUD: Minimal IMU Telemetry | Right Action Controls -->
+  <footer class="bottom-hud">
+    <div class="hud-card imu-card">
+      <div class="imu-card-top">
+        <span class="imu-title">IMU · <strong id="hz-readout">0 Hz</strong></span>
+        <span class="quality-badge neutral" id="quality-badge">就绪</span>
+      </div>
+      <canvas id="imu-waveform" width="260" height="44"></canvas>
+      <span id="pose-readout" hidden></span>
+    </div>
+
+    <div class="hud-card control-card" id="control-card" hidden>
+      <div class="ring-wrap">
+        <svg class="progress-ring" viewBox="0 0 80 80">
+          <circle class="ring-bg" cx="40" cy="40" r="34"></circle>
+          <circle class="ring-fg" id="rep-ring-fg" cx="40" cy="40" r="34"></circle>
+        </svg>
+        <div class="ring-center" id="ring-center-text">0/8</div>
+      </div>
+
+      <div class="control-info">
+        <div class="next-name">下一项：<span id="next-drill-name">—</span></div>
+        <div class="control-buttons">
+          <button class="primary-btn sm" id="btn-record-toggle">🔘 语音键开始</button>
+          <button class="warn-btn sm" id="btn-mark-dirty" title="废除上一条 (副键/Z)">↺ 废除上条</button>
+          <button class="secondary-btn sm" id="btn-capture-mode" title="切换手动按停 / 自动连采">按停模式</button>
+          <button class="secondary-btn sm" id="btn-recalibrate" title="重新校准握姿 (R)">回正</button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Toast notifications -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

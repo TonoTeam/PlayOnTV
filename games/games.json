@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "wsUrl": "ws://127.0.0.1:47892",
+  "games": [
+    {
+      "id": "tennis",
+      "title": "阳光海滨网球赛",
+      "subtitle": "TENNIS OPEN",
+      "category": "action",
+      "description": "单手持拍挥击正手、反手、上旋、切削与高压扣杀，支持简单 / 中等 / 困难三档 AI 对手、挥拍灵敏度调节与全程体感遥控。",
+      "cover": "./assets/covers/tennis.jpg",
+      "accent": "#38e8ff",
+      "devicesRequired": 1,
+      "roles": ["racket"],
+      "url": "./tennis/",
+      "playable": true,
+      "tags": ["6 轴体感", "单手持拍", "支持遥控"]
+    }
+  ]
+}

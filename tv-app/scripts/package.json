@@ -1,0 +1,14 @@
+{
+  "name": "playontv-bundler",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome 66 WebView offline transpiler and bundler for PlayOnTV",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "bundle": "node build_tv_bundle.mjs"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2"
+  }
+}
