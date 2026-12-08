@@ -2,11 +2,11 @@
 
 ## Project
 
-PlayOnTV is an Android TV motion-gaming and web-app runtime (`minSdk = 26`, `targetSdk = 35`, JDK 17, AGP 8.7.3, Kotlin 2.1.0). It bridges standard Cemuhook DSU v1001 (`udp://0.0.0.0:26760`), LAN phone IMU (`47893`/`47894`), and VoiceStick Protocol v2 BLE controllers to browser W3C APIs (`navigator.getGamepads()`, `deviceorientation`, `devicemotion`) and a local WebSocket bridge (`ws://127.0.0.1:47892`).
+PlayOnTV is an Android TV motion-gaming and web-app runtime (`com.tonoteam.playontv`, `minSdk = 26`, `targetSdk = 35`, JDK 17, AGP 8.7.3, Kotlin 2.1.0). It bridges standard Cemuhook DSU v1001 (`udp://0.0.0.0:26760`), LAN phone IMU (`47893`/`47894`), and VoiceStick Protocol v2 BLE controllers to browser W3C APIs (`navigator.getGamepads()`, `deviceorientation`, `devicemotion`) and a local WebSocket bridge (`ws://127.0.0.1:47892`).
 
 ## Architecture
 
-- `tv-app/protocol/`: pure-JVM Kotlin codecs (`DsuCodec`, `PhoneImuCodec`, `VoiceStickCodec`, `Rfc6455Codec`) and golden/negative unit tests. Zero `android.*` imports.
+- `tv-app/protocol/`: pure-JVM Kotlin codecs and policies (`DsuCodec`, `PhoneImuCodec`, `VoiceStickCodec`, `Rfc6455Codec`, `DeepLinkPolicy`) and golden/negative unit tests. Zero `android.*` imports.
 - `tv-app/app/`: Android TV runtime (`MainActivity`, `LocalGameHttpServer`, `DsuMotionReceiver`, `MotionWebSocketServer`, `PhoneImuReceiver`, `VoiceStickBleManager`, `PlayOnTVAppStore`, `AdbAutoHeal`) and bundled WebView SDKs (`assets/sdk/w3c-bridge.js`, `assets/sdk/motion.js`).
 - `tv-app/scripts/`: Chrome 66 offline bundler (`build_tv_bundle.mjs`, `package.json`) and static repository quality gate (`ci_quality_check.py`).
 - `games/`: built-in showcase motion Tennis (`games/tennis/`) and shared browser runtime (`games/shared/`).
@@ -40,7 +40,7 @@ When modifying built-in game entries, update `games/games.json`, `tv-app/scripts
 
 ```sh
 # 1. Install pinned esbuild bundler dependency
-npm --prefix tv-app/scripts install
+npm --prefix tv-app/scripts ci
 
 # 2. Run static hygiene, SPDX, and structural quality gate
 python3 tv-app/scripts/ci_quality_check.py

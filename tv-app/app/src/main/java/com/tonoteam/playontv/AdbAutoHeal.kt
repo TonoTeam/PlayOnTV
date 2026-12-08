@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -13,13 +13,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Boot / STR-wakeup Network ADB self-healing helper for Android TVs (especially
- * Xiaomi / Redmi TVs whose `SettingsBroadcastReceiver` resets `adb_enabled` to 0
- * on `BOOT_COMPLETED` / `mitv.action.STR_BOOT_COMPLETED`).
+ * Opt-in boot / package-update Network ADB self-healing helper for developer Android TVs
+ * whose ROM resets `adb_enabled` to 0 on `BOOT_COMPLETED`.
  *
- * Strictly permission-gated: only runs when the TV owner has explicitly granted
- * `WRITE_SECURE_SETTINGS` once via ADB:
- *   adb shell pm grant com.voicestick.tv android.permission.WRITE_SECURE_SETTINGS
+ * Disabled by default; only runs when explicitly opted in via [setEnabled] AND the TV owner
+ * has explicitly granted `WRITE_SECURE_SETTINGS` via ADB:
+ *   adb shell pm grant com.tonoteam.playontv android.permission.WRITE_SECURE_SETTINGS
  *
  * Also sets `adb_allowed_connection_time = 0` so trusted keys in
  * `/data/misc/adb/adb_keys` do not auto-expire after 7 days on Android 9+.
@@ -42,7 +41,7 @@ object AdbAutoHeal {
     fun isEnabled(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, true)
+            .getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         context.applicationContext
@@ -88,10 +87,9 @@ object AdbAutoHeal {
 }
 
 /**
- * Receives cold-boot and TV STR-wakeup broadcasts to restore Network ADB.
+ * Receives protected cold-boot and package-replaced broadcasts to restore Network ADB
+ * when explicitly opted in via [AdbAutoHeal.setEnabled] and `WRITE_SECURE_SETTINGS`.
  * Performs an immediate check plus delayed follow-up checks (at +2s and +5s)
- * to win races against vendor receivers (such as Xiaomi's `SettingsBroadcastReceiver`)
- * that reset `adb_enabled` a few seconds after `BOOT_COMPLETED` / `STR_BOOT_COMPLETED`,
  * while staying safely inside the 10s `goAsync()` limit.
  */
 class AdbHealBootReceiver : BroadcastReceiver() {
@@ -99,13 +97,7 @@ class AdbHealBootReceiver : BroadcastReceiver() {
         private const val TAG = "PlayOnTVAdbHeal"
         private val ALLOWED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            "mitv.action.STR_BOOT_COMPLETED",
-            "android.intent.action.QUICKBOOT_POWERON",
-            "com.htc.intent.action.QUICKBOOT_POWERON",
-            "com.tcl.android.intent.action.BOOT_COMPLETED",
-            "com.hisense.intent.action.BOOT_COMPLETED",
         )
         private val inFlight = AtomicBoolean(false)
         private val executor = Executors.newSingleThreadExecutor { r ->

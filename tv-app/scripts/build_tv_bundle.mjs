@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 /**
- * GameOnTV Chrome 66 (Android 9 Redmi TV WebView 66.0.3359.158) Transpiler & Offline Bundler.
+ * PlayOnTV Chrome 66 (Android 9 Redmi TV WebView 66.0.3359.158) Transpiler & Offline Bundler.
  *
  * Transforms the synced web games in `tv-app/app/build/generated/webGamesAssets/games/`:
  * 1. Bundles shared Three.js + JSM addons ONCE into `games/tv-vendor-three.js` (target: chrome66).
@@ -230,7 +230,7 @@ const CHROME66_POLYFILL_BANNER = `
   if (typeof Path2D !== 'undefined' && !Path2D.prototype.roundRect) {
     Path2D.prototype.roundRect = polyRoundRect;
   }
-  // === GameOnTV Crisp-900p Smooth-FPS Mode (1600x900 + Anisotropic Textures, no heavy 4x MSAA blit) ===
+  // === PlayOnTV Crisp-900p Smooth-FPS Mode (1600x900 + Anisotropic Textures, no heavy 4x MSAA blit) ===
   g.__VS_TV_MODE__ = true;
   // On 1920x1080 TV with 1280x720 CSS viewport, pixelRatio=1.25 -> 1600x900 (1.2x upscale, sharp + 40-50 FPS!)
   g.__VS_TV_PIXEL_RATIO__ = 1.25;

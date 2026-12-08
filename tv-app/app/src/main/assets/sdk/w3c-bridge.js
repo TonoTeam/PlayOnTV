@@ -49,7 +49,7 @@
     try {
       var ev = new Event('devicemotion');
       ev.accelerationIncludingGravity = { x: acc[0] || 0, y: acc[1] || 0, z: acc[2] || 0 };
-      ev.acceleration = { x: acc[0] || 0, y: acc[1] || 0, z: (acc[2] || 0) - 9.81 };
+      ev.acceleration = null;
       ev.rotationRate = { alpha: gyro[1] || 0, beta: gyro[0] || 0, gamma: gyro[2] || 0 };
       ev.interval = 16.67;
       global.dispatchEvent(ev);

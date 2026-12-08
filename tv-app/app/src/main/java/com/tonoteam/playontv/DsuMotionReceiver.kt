@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.os.SystemClock
 import android.util.Log
 import com.mobiledebugkit.DebugTelemetry
-import com.voicestick.tv.protocol.DsuCodec
+import com.tonoteam.playontv.protocol.DeepLinkPolicy
+import com.tonoteam.playontv.protocol.DsuCodec
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
@@ -44,6 +45,8 @@ class DsuMotionReceiver(
         private const val MSG_INFO = 0x100001
         private const val MSG_DATA = 0x100002
         private const val IDLE_TIMEOUT_MS = 4_000L
+        private const val BIND_RETRIES = 3
+        private const val BIND_RETRY_DELAY_MS = 250L
         private const val G_TO_MS2 = 9.80665
         private const val ACCEL_LSB = VoiceStickProtocol.LEGACY_ACCEL_LSB_PER_G
         private const val GYRO_LSB = VoiceStickProtocol.LEGACY_GYRO_LSB_PER_DPS
@@ -173,8 +176,11 @@ class DsuMotionReceiver(
      */
     fun subscribeServer(host: String, port: Int = DEFAULT_PORT) {
         val trimmed = host.trim()
-        if (trimmed.isEmpty()) return
-        pendingSubscription = trimmed to port.coerceIn(1, 65535)
+        if (!DeepLinkPolicy.isAllowedDsuHost(trimmed) || port !in 1..65535) {
+            Log.w(TAG, "Rejected DSU subscription target: host=$trimmed port=$port")
+            return
+        }
+        pendingSubscription = trimmed to port
         synchronized(maintenanceWakeLock) {
             maintenanceWakeLock.notifyAll()
         }
@@ -274,11 +280,45 @@ class DsuMotionReceiver(
 
     private fun receiveLoop() {
         try {
-            val ds = DatagramSocket(null)
-            ds.reuseAddress = true
-            ds.bind(InetSocketAddress("0.0.0.0", listenPort))
+            var boundSocket: DatagramSocket? = null
+            var lastBindError: Throwable? = null
+            for (attempt in 0..BIND_RETRIES) {
+                if (!running) return
+                val candidate = DatagramSocket(null)
+                try {
+                    candidate.reuseAddress = true
+                    candidate.bind(InetSocketAddress("0.0.0.0", listenPort))
+                    boundSocket = candidate
+                    break
+                } catch (t: Throwable) {
+                    lastBindError = t
+                    try {
+                        candidate.close()
+                    } catch (_: Throwable) {
+                    }
+                    if (attempt < BIND_RETRIES && running) {
+                        Log.w(TAG, "DSU UDP bind attempt ${attempt + 1} failed on port $listenPort, retrying in ${BIND_RETRY_DELAY_MS}ms: ${t.message}")
+                        try {
+                            Thread.sleep(BIND_RETRY_DELAY_MS)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                    }
+                }
+            }
+            val ds = boundSocket ?: run {
+                if (running && lastBindError != null) throw lastBindError
+                return
+            }
             ds.soTimeout = 1000
             socket = ds
+            if (!running) {
+                try {
+                    ds.close()
+                } catch (_: Throwable) {
+                }
+                return
+            }
             Log.i(TAG, "Cemuhook DSU UDP receiver listening on udp://0.0.0.0:$listenPort")
             DebugTelemetry.record("dsu.server.start", mapOf("port" to listenPort, "ok" to true))
 

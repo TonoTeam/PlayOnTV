@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -20,11 +20,13 @@ import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -47,6 +49,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewCompat
 import com.mobiledebugkit.DebugIssueReporterOverlayView
 import com.mobiledebugkit.DebugTelemetry
+import com.tonoteam.playontv.protocol.DeepLinkPolicy
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -56,7 +59,7 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity(), VoiceStickBleManager.Listener, PhoneImuReceiver.Listener, DsuMotionReceiver.Listener {
 
     companion object {
-        private const val TAG = "VoiceStickTV"
+        private const val TAG = "PlayOnTV"
         private const val REQ_BLE_PERMS = 1001
         private const val BASE_URL = "http://127.0.0.1:8788"
     }
@@ -124,7 +127,7 @@ class MainActivity : AppCompatActivity(), VoiceStickBleManager.Listener, PhoneIm
         AdbAutoHeal.healIfPermitted(this, reason = "activity_create")
         if (BuildConfig.DEBUG) {
             DebugTelemetry.enable(
-                appId = "voicestick-tv",
+                appId = "playontv",
                 collectorOrigin = DebugTelemetry.DEFAULT_COLLECTOR_ORIGIN,
                 deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
             )
@@ -298,8 +301,10 @@ class MainActivity : AppCompatActivity(), VoiceStickBleManager.Listener, PhoneIm
                 "dsu" -> {
                     val host = data.getQueryParameter("host")?.trim().orEmpty()
                     val port = data.getQueryParameter("port")?.toIntOrNull() ?: DsuMotionReceiver.DEFAULT_PORT
-                    if (host.isNotEmpty()) {
+                    if (DeepLinkPolicy.isAllowedDsuHost(host) && port in 1..65535) {
                         dsuReceiver.subscribeServer(host, port)
+                    } else {
+                        Log.w(TAG, "Rejected disallowed DSU deep link target: host=$host port=$port")
                     }
                     return
                 }
@@ -368,6 +373,7 @@ class MainActivity : AppCompatActivity(), VoiceStickBleManager.Listener, PhoneIm
         phoneReceiver.stop()
         bleManager.stop()
         httpServer.stop()
+        (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
     }
@@ -487,12 +493,59 @@ class MainActivity : AppCompatActivity(), VoiceStickBleManager.Listener, PhoneIm
                     )
                 )
             }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                val didCrash = detail?.didCrash() ?: false
+                val priority = detail?.rendererPriorityAtExit() ?: -1
+                Log.e(TAG, "WebView render process gone (didCrash=$didCrash, priority=$priority)")
+                DebugTelemetry.record(
+                    "web.render_process_gone",
+                    mapOf(
+                        "ok" to false,
+                        "did_crash" to didCrash,
+                        "priority" to priority,
+                        "url" to currentGameUrl
+                    )
+                )
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    val oldView = view ?: webView
+                    try {
+                        (oldView.parent as? ViewGroup)?.removeView(oldView)
+                        oldView.destroy()
+                    } catch (_: Throwable) {
+                    }
+                    val fresh = WebView(this@MainActivity).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                    gameStage.addView(fresh, 0)
+                    webView = fresh
+                    webViewPaused = false
+                    setupWebView()
+                    hasLoadedGame = false
+                    currentGameUrl = ""
+                    showHomeDashboard()
+                }
+                return true
+            }
         }
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
                 if (isTrustedLocalOrigin(request.origin?.toString())) {
-                    request.grant(request.resources)
+                    val allowed = request.resources.filter {
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                            it == PermissionRequest.RESOURCE_MIDI_SYSEX
+                    }.toTypedArray()
+                    if (allowed.isNotEmpty()) {
+                        request.grant(allowed)
+                    } else {
+                        request.deny()
+                    }
                 } else {
                     Log.w(TAG, "Denied WebView PermissionRequest from untrusted origin: ${request.origin}")
                     request.deny()
@@ -521,28 +574,11 @@ class MainActivity : AppCompatActivity(), VoiceStickBleManager.Listener, PhoneIm
         }
     }
 
-    private fun isTrustedLocalOrigin(rawUrl: String?): Boolean {
-        if (rawUrl.isNullOrBlank()) return false
-        return try {
-            val uri = Uri.parse(rawUrl)
-            val scheme = uri.scheme?.lowercase() ?: return false
-            val host = uri.host?.lowercase() ?: return false
-            scheme == "http" && (host == "127.0.0.1" || host == "localhost") && uri.port == 8788
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    private fun isTrustedLocalOrigin(rawUrl: String?): Boolean =
+        DeepLinkPolicy.isTrustedLocalOrigin(rawUrl)
 
-    private fun isAllowedGameUrl(rawUrl: String?): Boolean {
-        if (rawUrl.isNullOrBlank()) return false
-        if (isTrustedLocalOrigin(rawUrl)) return true
-        return try {
-            val uri = Uri.parse(rawUrl)
-            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    private fun isAllowedGameUrl(rawUrl: String?): Boolean =
+        DeepLinkPolicy.isAllowedGameUrl(rawUrl)
 
     private fun isWebLobbyUrl(rawUrl: String?): Boolean {
         if (!isTrustedLocalOrigin(rawUrl)) return false

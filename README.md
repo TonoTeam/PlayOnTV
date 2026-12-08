@@ -8,7 +8,7 @@ PlayOnTV is an Android TV runtime for motion games and big-screen web apps. It n
 
 Paired with **DSH bot**, developers and agents can push, hot-reload, and verify any 2D/3D web app on Android TV over standard ADB without extra deployment protocols.
 
-📖 [Protocol Specification](playontv-skill/PLAYONTV_PROTOCOL.md) · [Agent Skill Guide](playontv-skill/PLAYONTV_SKILL.md) · [Contributing](CONTRIBUTING.md) · [Third-Party Notices](THIRD_PARTY.md)
+📖 [Protocol Specification](playontv-skill/PLAYONTV_PROTOCOL.md) · [Agent Skill Guide](playontv-skill/PLAYONTV_SKILL.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Third-Party Notices](THIRD_PARTY.md)
 
 ## Features Implemented
 
@@ -42,7 +42,7 @@ Paired with **DSH bot**, developers and agents can push, hot-reload, and verify 
 
 ```sh
 # 1. Install pinned bundler dependency (esbuild)
-npm --prefix tv-app/scripts install
+npm --prefix tv-app/scripts ci
 
 # 2. Run static hygiene & structural quality gate
 python3 tv-app/scripts/ci_quality_check.py
@@ -56,8 +56,8 @@ cd tv-app
 
 ```sh
 # Push app files to TV external app storage (no root required)
-adb shell mkdir -p /sdcard/Android/data/com.voicestick.tv/files/apps/my-game
-adb push ./index.html /sdcard/Android/data/com.voicestick.tv/files/apps/my-game/index.html
+adb shell mkdir -p /sdcard/Android/data/com.tonoteam.playontv/files/apps/my-game
+adb push ./index.html /sdcard/Android/data/com.tonoteam.playontv/files/apps/my-game/index.html
 
 # Launch or hot-reload directly in PlayOnTV
 adb shell am start -a android.intent.action.VIEW -d "playontv://open/my-game"

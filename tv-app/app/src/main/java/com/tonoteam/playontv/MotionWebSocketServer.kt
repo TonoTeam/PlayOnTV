@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.mobiledebugkit.DebugTelemetry
-import com.voicestick.tv.protocol.Rfc6455Codec
+import com.tonoteam.playontv.protocol.DeepLinkPolicy
+import com.tonoteam.playontv.protocol.Rfc6455Codec
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.OutputStream
-import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
@@ -38,6 +39,10 @@ class MotionWebSocketServer(
     companion object {
         private const val TAG = "MotionWSBridge"
         private const val THREAD_POOL_SIZE = 8
+        private const val MAX_CONCURRENT_CONNECTIONS = 4
+        private const val HANDSHAKE_TIMEOUT_MS = 5_000
+        private const val BIND_RETRIES = 3
+        private const val BIND_RETRY_DELAY_MS = 250L
         private const val SWING_DEBOUNCE_MS = 250L
         private val VALID_ROLES = setOf("racket", "leftHand", "rightHand")
     }
@@ -61,6 +66,7 @@ class MotionWebSocketServer(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lifecycleLock = Any()
     private val stateLock = Any()
+    private val openConnections = AtomicInteger(0)
 
     @Volatile
     private var executor: ExecutorService? = null
@@ -241,9 +247,44 @@ class MotionWebSocketServer(
 
     private fun acceptLoop() {
         try {
-            val ss = ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"))
-            ss.reuseAddress = true
+            var boundSocket: ServerSocket? = null
+            var lastBindError: Throwable? = null
+            for (attempt in 0..BIND_RETRIES) {
+                if (!running) return
+                val candidate = ServerSocket()
+                try {
+                    candidate.reuseAddress = true
+                    candidate.bind(InetSocketAddress("127.0.0.1", port), 8)
+                    boundSocket = candidate
+                    break
+                } catch (t: Throwable) {
+                    lastBindError = t
+                    try {
+                        candidate.close()
+                    } catch (_: Throwable) {
+                    }
+                    if (attempt < BIND_RETRIES && running) {
+                        Log.w(TAG, "WS bind attempt ${attempt + 1} failed on port $port, retrying in ${BIND_RETRY_DELAY_MS}ms: ${t.message}")
+                        try {
+                            Thread.sleep(BIND_RETRY_DELAY_MS)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                    }
+                }
+            }
+            val ss = boundSocket ?: run {
+                if (running && lastBindError != null) throw lastBindError
+                return
+            }
             serverSocket = ss
+            if (!running) {
+                try {
+                    ss.close()
+                } catch (_: Throwable) {
+                }
+                return
+            }
             Log.i(TAG, "WebSocket Motion Bridge listening on ws://127.0.0.1:$port")
             DebugTelemetry.record("ws.server.start", mapOf("port" to port, "ok" to true))
             while (running) {
@@ -252,9 +293,19 @@ class MotionWebSocketServer(
                 } catch (_: Throwable) {
                     break
                 }
+                if (openConnections.incrementAndGet() > MAX_CONCURRENT_CONNECTIONS) {
+                    openConnections.decrementAndGet()
+                    Log.w(TAG, "Rejecting WS connection: max concurrent connections ($MAX_CONCURRENT_CONNECTIONS) reached")
+                    try {
+                        sock.close()
+                    } catch (_: Throwable) {
+                    }
+                    continue
+                }
                 sock.tcpNoDelay = true
                 val pool = executor
                 if (pool == null || pool.isShutdown) {
+                    openConnections.decrementAndGet()
                     try {
                         sock.close()
                     } catch (_: Throwable) {
@@ -264,6 +315,7 @@ class MotionWebSocketServer(
                 try {
                     pool.execute { handleSocket(sock) }
                 } catch (_: Throwable) {
+                    openConnections.decrementAndGet()
                     try {
                         sock.close()
                     } catch (_: Throwable) {
@@ -280,18 +332,24 @@ class MotionWebSocketServer(
 
     private fun handleSocket(socket: Socket) {
         try {
-            socket.soTimeout = 5_000
+            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             val input = BufferedInputStream(socket.getInputStream(), 8192)
             val output = socket.getOutputStream()
 
             val headers = Rfc6455Codec.readHttpHeaders(input) ?: run {
-                socket.close()
                 return
             }
-            val wsKey = headers["sec-websocket-key"] ?: run {
-                output.write("HTTP/1.1 400 Bad Request\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+            val wsKey = headers["sec-websocket-key"]
+            if (!Rfc6455Codec.isValidUpgradeRequest(headers) || wsKey.isNullOrBlank()) {
+                output.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
                 output.flush()
-                socket.close()
+                return
+            }
+            val origin = headers["origin"]
+            if (!DeepLinkPolicy.isAllowedWsOrigin(origin)) {
+                Log.w(TAG, "Rejected WebSocket upgrade with disallowed Origin: $origin")
+                output.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                output.flush()
                 return
             }
 
@@ -309,19 +367,24 @@ class MotionWebSocketServer(
 
             // Frame read loop (RFC6455Codec.readMessage handles fragmented frames & malformed lengths)
             while (running && !socket.isClosed) {
-                val frame = Rfc6455Codec.readMessage(input) ?: break
+                val frame = Rfc6455Codec.readMessage(
+                    input = input,
+                    onControlFrame = { ctrl ->
+                        if (ctrl.opcode == Rfc6455Codec.OP_PING) conn.sendPong(ctrl.payload)
+                    }
+                ) ?: break
                 when (frame.opcode) {
-                    0x1 -> {
+                    Rfc6455Codec.OP_TEXT -> {
                         val text = String(frame.payload, StandardCharsets.UTF_8)
                         mainHandler.post {
                             if (activeClient === conn) handleClientText(text)
                         }
                     }
-                    0x8 -> {
+                    Rfc6455Codec.OP_CLOSE -> {
                         conn.sendClose()
                         break
                     }
-                    0x9 -> conn.sendPong(frame.payload)
+                    Rfc6455Codec.OP_PING -> conn.sendPong(frame.payload)
                     else -> {
                         // ignore pong / binary from client
                     }
@@ -336,6 +399,7 @@ class MotionWebSocketServer(
                 socket.close()
             } catch (_: Throwable) {
             }
+            openConnections.decrementAndGet()
         }
     }
 

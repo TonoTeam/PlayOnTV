@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Zero-dependency quality gate for PlayOnTV (tv-app/).
+"""Zero-dependency quality gate for PlayOnTV (tv-app/ + docs/ + playontv-skill/).
 
 Mirrors the structural, hygiene, and license gates from phone-dsh:
   spdx-headers      SPDX-License-Identifier: MIT in first 3 lines of .kt/.kts/.js/.mjs/.py
-  absolute-paths    no hardcoded host/home/toolchain absolute paths
-  private-lan-ips   no hardcoded RFC 1918 private LAN IPv4 literals (10.x, 172.16-31.x, 192.168.x)
+  absolute-paths    no hardcoded host/home/toolchain absolute paths (incl. ../docs & ../playontv-skill)
+  private-lan-ips   no hardcoded RFC 1918 private LAN IPv4 literals (incl. ../docs & ../playontv-skill)
+  gradle-wrapper    gradle-wrapper.properties pins official services.gradle.org + SHA-256 + validation
   repositories      settings.gradle.kts & *.gradle.kts allow only google() and mavenCentral()
   sdk-levels        app/build.gradle.kts declares minSdk = 26 and targetSdk = 35
   kotlin-stubs      no TODO() or not-implemented stubs in src/main Kotlin sources
   nested-comments   no nested /* block/KDoc comments in src/main Kotlin sources
-  required-files    THIRD_PARTY.md, gradle/libs.versions.toml, and scripts/package.json exist
+  required-files    THIRD_PARTY.md, gradle/libs.versions.toml, scripts/package.json & package-lock.json
   test-suites       protocol/src/test and app/src/test exist with Kotlin unit tests
 """
 
@@ -71,12 +72,25 @@ HARD_FORBIDDEN_REPO_RE = re.compile(
 
 # Built from parts so this script does not flag its own regex definition.
 ABS_POSIX_RE = re.compile(
-    r"(?<![\w.\->}+)\\])/(?:"
+    r"(?<!:/)(?<![\w.\->}+)\\])/(?:"
     + "|".join(("Users", "home", "opt/homebrew", "usr/local"))
     + r")(?:/|\b)"
 )
 ABS_WINDOWS_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\")
 IPV4_RE = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])")
+RFC1918_CIDR_RE = re.compile(r"^(?:10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16)\b")
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+DOC_RULE_EXAMPLE_FILES = {"CONTRIBUTING.md", "AGENTS.md"}
+HYGIENE_EXTRA_DIRS = ("docs", "playontv-skill")
+HYGIENE_ROOT_DOCS = (
+    "README.md",
+    "README_zh.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "THIRD_PARTY.md",
+)
+HYGIENE_DOC_SUFFIXES = TEXT_SUFFIXES | {".html", ".css"}
 
 EXPECTED_MIN_SDK = 26
 EXPECTED_TARGET_SDK = 35
@@ -165,20 +179,48 @@ def check_spdx_headers(root: Path) -> tuple[bool, str]:
     return True, f"{len(files)} source files carry SPDX-License-Identifier: MIT"
 
 
-def check_absolute_paths(root: Path) -> tuple[bool, str]:
-    problems = []
-    scanned = 0
+def iter_hygiene_files(root: Path):
     for path in iter_project_files(root, TEXT_SUFFIXES):
         rel = path.relative_to(root).as_posix()
         if rel == "local.properties":
             continue
+        yield rel, path
+
+    repo_root = root.parent
+    for doc_name in HYGIENE_ROOT_DOCS:
+        doc_path = repo_root / doc_name
+        if doc_path.is_file():
+            yield f"../{doc_name}", doc_path
+
+    for dir_name in HYGIENE_EXTRA_DIRS:
+        extra_dir = repo_root / dir_name
+        if not extra_dir.is_dir():
+            continue
+        for path in sorted(extra_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            rel_parts = path.relative_to(extra_dir).parts
+            if any(part in SKIP_DIR_NAMES for part in rel_parts):
+                continue
+            if path.suffix.lower() in HYGIENE_DOC_SUFFIXES:
+                yield f"../{path.relative_to(repo_root).as_posix()}", path
+
+
+def check_absolute_paths(root: Path) -> tuple[bool, str]:
+    problems = []
+    scanned = 0
+    for rel, path in iter_hygiene_files(root):
         scanned += 1
         for number, line in enumerate(read_text(path).splitlines(), start=1):
             if line.lstrip().startswith("#!"):
                 continue
-            match = ABS_POSIX_RE.search(line) or ABS_WINDOWS_RE.search(line)
-            if match:
+            for match in ABS_POSIX_RE.finditer(line):
+                if path.name in DOC_RULE_EXAMPLE_FILES and line[match.end() :].startswith("..."):
+                    continue
                 problems.append(f"{rel}:{number}: {match.group(0)}")
+            win_match = ABS_WINDOWS_RE.search(line)
+            if win_match:
+                problems.append(f"{rel}:{number}: {win_match.group(0)}")
     if problems:
         return False, "hardcoded absolute path: " + "; ".join(problems[:5])
     return True, f"0 hardcoded absolute paths across {scanned} files"
@@ -199,19 +241,48 @@ def is_private_lan_ipv4(a: int, b: int, c: int, d: int) -> bool:
 def check_private_lan_ips(root: Path) -> tuple[bool, str]:
     problems = []
     scanned = 0
-    for path in iter_project_files(root, TEXT_SUFFIXES):
-        rel = path.relative_to(root).as_posix()
-        if rel == "local.properties":
+    for rel, path in iter_hygiene_files(root):
+        if path.name == "DeepLinkPolicyTest.kt" and "src/test/" in rel:
             continue
         scanned += 1
         for number, line in enumerate(read_text(path).splitlines(), start=1):
             for match in IPV4_RE.finditer(line):
+                if RFC1918_CIDR_RE.match(line[match.start() :]):
+                    continue
                 octets = tuple(int(part) for part in match.groups())
                 if is_private_lan_ipv4(*octets):
                     problems.append(f"{rel}:{number}: {match.group(0)}")
     if problems:
         return False, "hardcoded private LAN IP: " + "; ".join(problems[:5])
     return True, f"0 hardcoded private LAN IPs across {scanned} files"
+
+
+def check_gradle_wrapper(root: Path) -> tuple[bool, str]:
+    wrapper_props = root / "gradle" / "wrapper" / "gradle-wrapper.properties"
+    if not wrapper_props.is_file():
+        return False, "missing gradle/wrapper/gradle-wrapper.properties"
+
+    props: dict[str, str] = {}
+    for raw_line in read_text(wrapper_props).splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        props[key.strip()] = val.strip()
+
+    problems = []
+    dist_url = props.get("distributionUrl", "").replace("\\:", ":")
+    if not dist_url.startswith("https://services.gradle.org/distributions/"):
+        problems.append(f"distributionUrl must use official https://services.gradle.org/distributions/ (got {dist_url!r})")
+    if props.get("validateDistributionUrl", "").lower() != "true":
+        problems.append(f"validateDistributionUrl must be true (got {props.get('validateDistributionUrl')!r})")
+    sha256 = props.get("distributionSha256Sum", "").lower()
+    if not SHA256_HEX_RE.match(sha256):
+        problems.append("missing or invalid 64-hex distributionSha256Sum")
+
+    if problems:
+        return False, "; ".join(problems)
+    return True, f"official services.gradle.org pinned with SHA-256 ({sha256[:12]}...) and validateDistributionUrl=true"
 
 
 def check_repositories(root: Path) -> tuple[bool, str]:
@@ -401,9 +472,13 @@ def check_required_files(root: Path) -> tuple[bool, str]:
         except ValueError as exc:
             problems.append(f"invalid scripts/package.json: {exc}")
 
+    pkg_lock = root / "scripts" / "package-lock.json"
+    if not pkg_lock.is_file() or not read_text(pkg_lock).strip():
+        problems.append("missing or empty scripts/package-lock.json")
+
     if problems:
         return False, "; ".join(problems)
-    return True, "THIRD_PARTY.md, gradle/libs.versions.toml, and scripts/package.json present"
+    return True, "THIRD_PARTY.md, gradle/libs.versions.toml, scripts/package.json, and scripts/package-lock.json present"
 
 
 def check_test_suites(root: Path) -> tuple[bool, str]:
@@ -428,6 +503,7 @@ CHECKS = (
     ("spdx-headers", check_spdx_headers),
     ("absolute-paths", check_absolute_paths),
     ("private-lan-ips", check_private_lan_ips),
+    ("gradle-wrapper", check_gradle_wrapper),
     ("repositories", check_repositories),
     ("sdk-levels", check_sdk_levels),
     ("kotlin-stubs", check_kotlin_stubs),

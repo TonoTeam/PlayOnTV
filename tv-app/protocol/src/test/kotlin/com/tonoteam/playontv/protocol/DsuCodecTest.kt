@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -13,10 +13,10 @@ import org.junit.Test
 
 class DsuCodecTest {
     companion object {
-        // Exact Cemuhook DSUS golden vector from phone-dsh TvMotionProtocolTest
+        // Standard Cemuhook DSUS v1001 golden vector (byte 54 = R2 analog 0xFF, byte 55 = L2 analog 0x00)
         private const val GOLDEN_DSU_HEX =
-            "44535553e9035400ab831c19785634120200100001020202aabbccddee010501" +
-                "2a00000018220100808080800000000000000000000000ff0000000000000000" +
+            "44535553e90354003b1f939c785634120200100001020202aabbccddee010501" +
+                "2a000000182201008080808000000000000000000000ff000000000000000000" +
                 "00000000ea16b04c020000000000803e000000bf0000803f00004841000034c2" +
                 "00003443"
     }
@@ -208,5 +208,45 @@ class DsuCodecTest {
         assertEquals(-179f, DsuCodec.wrapDegrees180(181f), 1e-4f)
         assertEquals(179f, DsuCodec.wrapDegrees180(-181f), 1e-4f)
         assertEquals(0f, DsuCodec.wrapDegrees180(Float.NaN), 1e-4f)
+    }
+
+    @Test
+    fun decodeStandardCemuhookDistinctL2AndR2AnalogOffsets() {
+        // Cemuhook/DS4Windows spec: packet byte 54 (payload + 34) = Analog R2, byte 55 (payload + 35) = Analog L2
+        val pkt = hexToBytes(GOLDEN_DSU_HEX)
+        pkt[37] = 0x00 // Clear digital button byte b17 so analog trigger values are tested directly
+        pkt[54] = 200.toByte() // R2 = 200
+        pkt[55] = 100.toByte() // L2 = 100
+        recomputeCrc(pkt, DsuCodec.MIN_DATA_PACKET_BYTES)
+
+        val decoded = DsuCodec.decodeDataPacket(pkt)
+        assertNotNull(decoded)
+        decoded!!
+
+        assertEquals(200f / 255f, decoded.buttons[7], 1e-5f) // R2 -> W3C button[7]
+        assertEquals(100f / 255f, decoded.buttons[6], 1e-5f) // L2 -> W3C button[6]
+    }
+
+    @Test
+    fun rejectsInvalidSlotGreaterThanThree() {
+        val validSlot0 = hexToBytes(GOLDEN_DSU_HEX)
+        validSlot0[20] = 0
+        recomputeCrc(validSlot0, DsuCodec.MIN_DATA_PACKET_BYTES)
+        assertEquals(0, DsuCodec.decodeDataPacket(validSlot0)?.slot)
+
+        val validSlot3 = hexToBytes(GOLDEN_DSU_HEX)
+        validSlot3[20] = 3
+        recomputeCrc(validSlot3, DsuCodec.MIN_DATA_PACKET_BYTES)
+        assertEquals(3, DsuCodec.decodeDataPacket(validSlot3)?.slot)
+
+        val invalidSlot4 = hexToBytes(GOLDEN_DSU_HEX)
+        invalidSlot4[20] = 4
+        recomputeCrc(invalidSlot4, DsuCodec.MIN_DATA_PACKET_BYTES)
+        assertNull(DsuCodec.decodeDataPacket(invalidSlot4))
+
+        val invalidSlot255 = hexToBytes(GOLDEN_DSU_HEX)
+        invalidSlot255[20] = 0xFF.toByte()
+        recomputeCrc(invalidSlot255, DsuCodec.MIN_DATA_PACKET_BYTES)
+        assertNull(DsuCodec.decodeDataPacket(invalidSlot255))
     }
 }

@@ -8,7 +8,7 @@ PlayOnTV 是面向 Android TV 的体感游戏与大屏 Web 应用运行载体，
 
 配合 **DSH bot**，无需引入额外网络部署协议，复用标准 ADB 与 `playontv://` Deep Link 即可完成大屏应用与体感游戏的编写、推送、热重载与性能验收闭环。
 
-📖 [协议规范](playontv-skill/PLAYONTV_PROTOCOL.md) · [开发与部署 Skill](playontv-skill/PLAYONTV_SKILL.md) · [贡献指南](CONTRIBUTING.md) · [第三方声明](THIRD_PARTY.md)
+📖 [协议规范](playontv-skill/PLAYONTV_PROTOCOL.md) · [开发与部署 Skill](playontv-skill/PLAYONTV_SKILL.md) · [安全说明](SECURITY.md) · [贡献指南](CONTRIBUTING.md) · [第三方声明](THIRD_PARTY.md)
 
 ## 已实现功能
 
@@ -42,7 +42,7 @@ PlayOnTV 是面向 Android TV 的体感游戏与大屏 Web 应用运行载体，
 
 ```sh
 # 1. 安装前端转译依赖（esbuild）
-npm --prefix tv-app/scripts install
+npm --prefix tv-app/scripts ci
 
 # 2. 运行静态卫生与结构质量门禁
 python3 tv-app/scripts/ci_quality_check.py
@@ -56,8 +56,8 @@ cd tv-app
 
 ```sh
 # 推送静态包到电视应用目录（无需 Root）
-adb shell mkdir -p /sdcard/Android/data/com.voicestick.tv/files/apps/my-game
-adb push ./index.html /sdcard/Android/data/com.voicestick.tv/files/apps/my-game/index.html
+adb shell mkdir -p /sdcard/Android/data/com.tonoteam.playontv/files/apps/my-game
+adb push ./index.html /sdcard/Android/data/com.tonoteam.playontv/files/apps/my-game/index.html
 
 # 直接在 PlayOnTV 中全屏打开或热重载
 adb shell am start -a android.intent.action.VIEW -d "playontv://open/my-game"

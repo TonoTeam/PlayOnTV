@@ -11,6 +11,7 @@ Thank you for contributing to PlayOnTV. Please follow these engineering gates be
 - Keep `settings.gradle.kts` strictly on official repositories (`google()`, `mavenCentral()`).
 - WebView must keep `allowFileAccess = false`, `allowContentAccess = false`, `MIXED_CONTENT_NEVER_ALLOW`, and grant `PermissionRequest` only to loopback origins (`http://127.0.0.1:8788` / `http://localhost:8788`).
 - Cleartext traffic in `network_security_config.xml` must stay restricted to `127.0.0.1` and `localhost`.
+- Review [SECURITY.md](SECURITY.md) before changing network listeners, WebView policies, or `AdbAutoHeal`.
 
 ## 3. License & Third-Party Attribution
 - Every `.kt`, `.kts`, `.js`, `.mjs`, and `.py` source file under `tv-app/` must include `SPDX-License-Identifier: MIT` within its first 3 lines.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

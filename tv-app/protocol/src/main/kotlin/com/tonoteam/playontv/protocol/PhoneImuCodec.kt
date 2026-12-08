@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -7,7 +7,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * Pure-JVM codec for GameOnTV External Phone IMU Protocol v1 (40-byte Format A binary frame).
+ * Pure-JVM codec for PlayOnTV External Phone IMU Protocol v1 (40-byte Format A binary frame).
  */
 object PhoneImuCodec {
     const val BINARY_MAGIC: Byte = 0x02
@@ -34,7 +34,7 @@ object PhoneImuCodec {
      * 16-byte big-endian RFC 4122 UUID at offsets 24..39).
      */
     fun decodeBinaryFrame(data: ByteArray, len: Int = data.size): PhoneBinaryFrame? {
-        if (len < BINARY_FRAME_LENGTH || len > data.size) return null
+        if (len != BINARY_FRAME_LENGTH || len > data.size) return null
         if (data[0] != BINARY_MAGIC || data[1] != BINARY_TYPE_IMU) return null
 
         val bb = ByteBuffer.wrap(data, 0, len).order(ByteOrder.LITTLE_ENDIAN)

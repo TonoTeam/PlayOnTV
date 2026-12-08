@@ -15,6 +15,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoiceStickTV"
+rootProject.name = "PlayOnTV"
 include(":protocol")
 include(":app")

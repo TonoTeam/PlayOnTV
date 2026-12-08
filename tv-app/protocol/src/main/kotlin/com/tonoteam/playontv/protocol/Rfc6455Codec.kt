@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -88,17 +88,42 @@ object Rfc6455Codec {
     }
 
     /**
+     * Validates an RFC 6455 §4.2.1 client WebSocket upgrade header map (keys lower-cased or mixed case).
+     * Requires `Upgrade: websocket`, `Sec-WebSocket-Version: 13`, and a non-blank `Sec-WebSocket-Key`.
+     */
+    fun isValidUpgradeRequest(headers: Map<String, String>): Boolean {
+        val upgrade = headerValue(headers, "upgrade")?.trim()
+        if (!upgrade.equals("websocket", ignoreCase = true)) return false
+        val version = headerValue(headers, "sec-websocket-version")?.trim()
+        if (version != "13") return false
+        val key = headerValue(headers, "sec-websocket-key")
+        return !key.isNullOrBlank()
+    }
+
+    /**
      * Reads one complete RFC 6455 message from [input], reassembling fragmented data messages
      * (`FIN = 0` followed by [OP_CONTINUATION] frames until `FIN = 1`).
      *
+     * When [requireMasked] is `true` (default, RFC 6455 §5.1 for client-to-server frames),
+     * unmasked frames are rejected with `null`.
+     *
+     * If an interleaved control frame ([OP_PING] / [OP_PONG]) arrives during fragmented data
+     * reassembly, [onControlFrame] is invoked before continuing reassembly.
+     *
      * Returns `null` on EOF, invalid length (including negative 64-bit length with MSB=1),
-     * payload exceeding [maxPayloadBytes], or framing protocol violations.
+     * non-zero RSV bits, reserved opcodes, payload exceeding [maxPayloadBytes], or framing
+     * protocol violations.
      */
-    fun readMessage(input: InputStream, maxPayloadBytes: Int = DEFAULT_MAX_PAYLOAD_BYTES): WsFrame? {
+    fun readMessage(
+        input: InputStream,
+        maxPayloadBytes: Int = DEFAULT_MAX_PAYLOAD_BYTES,
+        requireMasked: Boolean = true,
+        onControlFrame: ((WsFrame) -> Unit)? = null
+    ): WsFrame? {
         if (maxPayloadBytes < 0) return null
-        val first = readRawFrame(input, maxPayloadBytes) ?: return null
+        val first = readRawFrame(input, maxPayloadBytes, requireMasked) ?: return null
 
-        // Control frames (0x8..0xF) are never fragmented (verified in readRawFrame)
+        // Control frames (0x8..0xA) are never fragmented (verified in readRawFrame)
         if (first.opcode >= OP_CLOSE) {
             return WsFrame(first.opcode, first.payload)
         }
@@ -119,12 +144,13 @@ object Rfc6455Codec {
         accumulator.write(first.payload)
 
         while (true) {
-            val next = readRawFrame(input, maxPayloadBytes) ?: return null
+            val next = readRawFrame(input, maxPayloadBytes, requireMasked) ?: return null
             if (next.opcode >= OP_CLOSE) {
                 if (next.opcode == OP_CLOSE) {
                     return WsFrame(OP_CLOSE, next.payload)
                 }
-                // Interleaved ping/pong inside a fragmented message: ignore pong, reject others only if invalid
+                // Interleaved ping/pong inside a fragmented message (RFC 6455 §5.4)
+                onControlFrame?.invoke(WsFrame(next.opcode, next.payload))
                 continue
             }
             if (next.opcode != OP_CONTINUATION) {
@@ -181,15 +207,44 @@ object Rfc6455Codec {
         return frame
     }
 
-    private fun readRawFrame(input: InputStream, maxPayloadBytes: Int): RawFrame? {
+    private fun headerValue(headers: Map<String, String>, lowerName: String): String? {
+        headers[lowerName]?.let { return it }
+        for ((k, v) in headers) {
+            if (k.equals(lowerName, ignoreCase = true)) return v
+        }
+        return null
+    }
+
+    private fun isAllowedOpcode(opcode: Int): Boolean {
+        return opcode == OP_CONTINUATION ||
+            opcode == OP_TEXT ||
+            opcode == OP_BINARY ||
+            opcode == OP_CLOSE ||
+            opcode == OP_PING ||
+            opcode == OP_PONG
+    }
+
+    private fun readRawFrame(
+        input: InputStream,
+        maxPayloadBytes: Int,
+        requireMasked: Boolean
+    ): RawFrame? {
         val b0 = input.read()
         if (b0 < 0) return null
         val b1 = input.read()
         if (b1 < 0) return null
 
+        // RFC 6455 §5.2: RSV1/RSV2/RSV3 MUST be 0 when no extensions are negotiated
+        if ((b0 and 0x70) != 0) return null
+
         val fin = (b0 and 0x80) != 0
         val opcode = b0 and 0x0F
+        if (!isAllowedOpcode(opcode)) return null
+
         val masked = (b1 and 0x80) != 0
+        // RFC 6455 §5.1: All client-to-server frames MUST be masked
+        if (requireMasked && !masked) return null
+
         var len = (b1 and 0x7F).toLong()
 
         if (len == 126L) {

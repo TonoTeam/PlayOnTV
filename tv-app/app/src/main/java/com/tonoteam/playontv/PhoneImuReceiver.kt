@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.mobiledebugkit.DebugTelemetry
-import com.voicestick.tv.protocol.PhoneImuCodec
-import com.voicestick.tv.protocol.Rfc6455Codec
+import com.tonoteam.playontv.protocol.PhoneImuCodec
+import com.tonoteam.playontv.protocol.Rfc6455Codec
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.OutputStream
@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * External Phone IMU LAN Receiver for GameOnTV.
+ * External Phone IMU LAN Receiver for PlayOnTV.
  *
  * Accepts 6-axis gravity/accelerometer + gyroscope + virtual buttons from any external iOS/Android
  * app over LAN without requiring BLE:
@@ -49,6 +49,12 @@ class PhoneImuReceiver(
         const val UDP_PORT = 47894
         private const val THREAD_POOL_SIZE = 12
         private const val MAX_WS_CONNECTIONS = 10
+        private const val MAX_SESSIONS = 8
+        private const val MAX_DEVICE_NAME_LEN = 32
+        private const val UDP_REPLY_MIN_INTERVAL_MS = 200L
+        private const val MAX_UDP_RATE_LIMIT_ENTRIES = 64
+        private const val BIND_RETRIES = 3
+        private const val BIND_RETRY_DELAY_MS = 250L
         private const val IDLE_TIMEOUT_MS = 5_000L
         private const val G_TO_MS2 = 9.80665
         private const val RAD_TO_DEG = 57.29577951308232
@@ -68,6 +74,7 @@ class PhoneImuReceiver(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lifecycleLock = Any()
+    private val sessionCreateLock = Any()
 
     @Volatile
     private var executor: ExecutorService? = null
@@ -82,6 +89,7 @@ class PhoneImuReceiver(
     private val sessionsById = ConcurrentHashMap<UUID, PhoneSession>()
     private val assignedRoles = ConcurrentHashMap<UUID, Pair<String?, String>>()
     private val lastButtonEdgeMs = ConcurrentHashMap<String, Long>()
+    private val lastUdpReplyMsByIp = ConcurrentHashMap<String, Long>()
     private val devicesNotifyScheduled = AtomicBoolean(false)
 
     private val watchdogRunnable = object : Runnable {
@@ -192,6 +200,7 @@ class PhoneImuReceiver(
         sessionsById.clear()
         assignedRoles.clear()
         lastButtonEdgeMs.clear()
+        lastUdpReplyMsByIp.clear()
         devicesNotifyScheduled.set(false)
         try {
             poolToShutdown?.shutdownNow()
@@ -272,10 +281,44 @@ class PhoneImuReceiver(
 
     private fun wsAcceptLoop() {
         try {
-            val ss = ServerSocket()
-            ss.reuseAddress = true
-            ss.bind(InetSocketAddress("0.0.0.0", wsPort), 16)
+            var boundSocket: ServerSocket? = null
+            var lastBindError: Throwable? = null
+            for (attempt in 0..BIND_RETRIES) {
+                if (!running) return
+                val candidate = ServerSocket()
+                try {
+                    candidate.reuseAddress = true
+                    candidate.bind(InetSocketAddress("0.0.0.0", wsPort), 16)
+                    boundSocket = candidate
+                    break
+                } catch (t: Throwable) {
+                    lastBindError = t
+                    try {
+                        candidate.close()
+                    } catch (_: Throwable) {
+                    }
+                    if (attempt < BIND_RETRIES && running) {
+                        Log.w(TAG, "Phone IMU WS bind attempt ${attempt + 1} failed on port $wsPort, retrying in ${BIND_RETRY_DELAY_MS}ms: ${t.message}")
+                        try {
+                            Thread.sleep(BIND_RETRY_DELAY_MS)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                    }
+                }
+            }
+            val ss = boundSocket ?: run {
+                if (running && lastBindError != null) throw lastBindError
+                return
+            }
             wsServerSocket = ss
+            if (!running) {
+                try {
+                    ss.close()
+                } catch (_: Throwable) {
+                }
+                return
+            }
             Log.i(TAG, "Phone IMU WebSocket server listening on ws://0.0.0.0:$wsPort")
             DebugTelemetry.record(
                 "phone_imu.server.start",
@@ -337,13 +380,12 @@ class PhoneImuReceiver(
             val output = socket.getOutputStream()
 
             val headers = Rfc6455Codec.readHttpHeaders(input) ?: run {
-                socket.close()
                 return
             }
-            val wsKey = headers["sec-websocket-key"] ?: run {
-                output.write("HTTP/1.1 400 Bad Request\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+            val wsKey = headers["sec-websocket-key"]
+            if (!Rfc6455Codec.isValidUpgradeRequest(headers) || wsKey.isNullOrBlank()) {
+                output.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
                 output.flush()
-                socket.close()
                 return
             }
             val accept = Rfc6455Codec.computeAcceptKey(wsKey)
@@ -359,22 +401,27 @@ class PhoneImuReceiver(
             conn = clientConn
 
             while (running && !socket.isClosed) {
-                val frame = Rfc6455Codec.readMessage(input) ?: break
+                val frame = Rfc6455Codec.readMessage(
+                    input = input,
+                    onControlFrame = { ctrl ->
+                        if (ctrl.opcode == Rfc6455Codec.OP_PING) clientConn.sendPong(ctrl.payload)
+                    }
+                ) ?: break
                 when (frame.opcode) {
-                    0x1 -> {
+                    Rfc6455Codec.OP_TEXT -> {
                         val text = String(frame.payload, StandardCharsets.UTF_8)
                         val sid = handleJsonPayload(text, remoteIp, "ws", clientConn, boundSessionId, null)
                         if (sid != null) boundSessionId = sid
                     }
-                    0x2 -> {
+                    Rfc6455Codec.OP_BINARY -> {
                         val sid = handleBinaryImuFrame(frame.payload, frame.payload.size, remoteIp, "ws", clientConn, boundSessionId)
                         if (sid != null) boundSessionId = sid
                     }
-                    0x8 -> {
+                    Rfc6455Codec.OP_CLOSE -> {
                         clientConn.sendClose()
                         break
                     }
-                    0x9 -> clientConn.sendPong(frame.payload)
+                    Rfc6455Codec.OP_PING -> clientConn.sendPong(frame.payload)
                     else -> {
                         // ignore pong
                     }
@@ -418,10 +465,44 @@ class PhoneImuReceiver(
 
     private fun udpReceiveLoop() {
         try {
-            val ds = DatagramSocket(null)
-            ds.reuseAddress = true
-            ds.bind(InetSocketAddress("0.0.0.0", udpPort))
+            var boundSocket: DatagramSocket? = null
+            var lastBindError: Throwable? = null
+            for (attempt in 0..BIND_RETRIES) {
+                if (!running) return
+                val candidate = DatagramSocket(null)
+                try {
+                    candidate.reuseAddress = true
+                    candidate.bind(InetSocketAddress("0.0.0.0", udpPort))
+                    boundSocket = candidate
+                    break
+                } catch (t: Throwable) {
+                    lastBindError = t
+                    try {
+                        candidate.close()
+                    } catch (_: Throwable) {
+                    }
+                    if (attempt < BIND_RETRIES && running) {
+                        Log.w(TAG, "Phone IMU UDP bind attempt ${attempt + 1} failed on port $udpPort, retrying in ${BIND_RETRY_DELAY_MS}ms: ${t.message}")
+                        try {
+                            Thread.sleep(BIND_RETRY_DELAY_MS)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                    }
+                }
+            }
+            val ds = boundSocket ?: run {
+                if (running && lastBindError != null) throw lastBindError
+                return
+            }
             udpSocket = ds
+            if (!running) {
+                try {
+                    ds.close()
+                } catch (_: Throwable) {
+                }
+                return
+            }
             Log.i(TAG, "Phone IMU UDP socket listening on udp://0.0.0.0:$udpPort")
             DebugTelemetry.record(
                 "phone_imu.server.start",
@@ -497,7 +578,7 @@ class PhoneImuReceiver(
                 if (wsConn != null) {
                     wsConn.sendText(pong)
                 } else if (udpReplyTo != null) {
-                    sendUdpText(udpReplyTo, pong)
+                    sendUdpText(udpReplyTo, remoteIp, pong)
                 }
                 boundSessionId
             }
@@ -511,14 +592,15 @@ class PhoneImuReceiver(
         transport: String,
         wsConn: WsClientConn?,
         udpReplyTo: SocketAddress?
-    ): UUID {
-        val rawName = obj.optString("name", "").trim()
-        val name = rawName.ifEmpty { "Phone-${remoteIp.substringAfterLast('.')}" }
+    ): UUID? {
+        val rawName = obj.optString("name", "").trim().take(MAX_DEVICE_NAME_LEN)
+        val name = rawName.ifEmpty { "Phone-${remoteIp.substringAfterLast('.')}" }.take(MAX_DEVICE_NAME_LEN)
         val uuid = parseOrDeriveUuid(obj.optString("deviceId", ""), name, remoteIp)
         val sampleRate = obj.optInt("sampleRateHz", 100).coerceIn(10, 200)
         val axes = normalizeAxesName(obj.optString("axes", "phone_portrait"))
 
         val session = getOrCreateSession(uuid, name, remoteIp, transport, wsConn, axes, sampleRate)
+            ?: return null
         val assigned = assignedRoles[uuid]?.first
         val rateHz = synchronized(session.lock) { session.sampleRateHz }
 
@@ -534,7 +616,7 @@ class PhoneImuReceiver(
         if (wsConn != null) {
             wsConn.sendText(welcome)
         } else if (udpReplyTo != null) {
-            sendUdpText(udpReplyTo, welcome)
+            sendUdpText(udpReplyTo, remoteIp, welcome)
         }
         return uuid
     }
@@ -545,16 +627,16 @@ class PhoneImuReceiver(
         transport: String,
         wsConn: WsClientConn?,
         boundSessionId: UUID?
-    ): UUID {
+    ): UUID? {
         val rawId = obj.optString("deviceId", "").trim()
-        val rawName = obj.optString("name", "").trim()
+        val rawName = obj.optString("name", "").trim().take(MAX_DEVICE_NAME_LEN)
         val uuid = when {
             rawId.isNotEmpty() -> parseOrDeriveUuid(rawId, rawName.ifEmpty { "Phone" }, remoteIp)
             boundSessionId != null -> boundSessionId
             else -> parseOrDeriveUuid("", rawName.ifEmpty { "Phone-$remoteIp" }, remoteIp)
         }
         val existingName = sessionsById[uuid]?.let { s -> synchronized(s.lock) { s.name } }
-        val name = rawName.ifEmpty { existingName ?: "Phone-${uuid.toString().take(4).uppercase()}" }
+        val name = rawName.ifEmpty { existingName ?: "Phone-${uuid.toString().take(4).uppercase()}" }.take(MAX_DEVICE_NAME_LEN)
         val axesOverride = obj.optString("axes", "").trim()
         val session = getOrCreateSession(
             uuid = uuid,
@@ -564,7 +646,7 @@ class PhoneImuReceiver(
             wsConn = wsConn,
             axes = if (axesOverride.isNotEmpty()) normalizeAxesName(axesOverride) else null,
             sampleRate = null
-        )
+        ) ?: return boundSessionId
 
         val axes: String
         val seq: Int
@@ -698,7 +780,7 @@ class PhoneImuReceiver(
             wsConn = wsConn,
             axes = if (alreadyStickBoard) "sticks3_board" else null,
             sampleRate = null
-        )
+        ) ?: return boundSessionId
 
         val samples = if (alreadyStickBoard) {
             shortArrayOf(
@@ -761,17 +843,18 @@ class PhoneImuReceiver(
         transport: String,
         wsConn: WsClientConn?,
         boundSessionId: UUID?
-    ): UUID {
+    ): UUID? {
         val rawId = obj.optString("deviceId", "").trim()
-        val rawName = obj.optString("name", "").trim()
+        val rawName = obj.optString("name", "").trim().take(MAX_DEVICE_NAME_LEN)
         val uuid = when {
             rawId.isNotEmpty() -> parseOrDeriveUuid(rawId, rawName.ifEmpty { "Phone" }, remoteIp)
             boundSessionId != null -> boundSessionId
             else -> parseOrDeriveUuid("", rawName.ifEmpty { "Phone-$remoteIp" }, remoteIp)
         }
         val existingName = sessionsById[uuid]?.let { s -> synchronized(s.lock) { s.name } }
-        val name = rawName.ifEmpty { existingName ?: "Phone-${uuid.toString().take(4).uppercase()}" }
+        val name = rawName.ifEmpty { existingName ?: "Phone-${uuid.toString().take(4).uppercase()}" }.take(MAX_DEVICE_NAME_LEN)
         val session = getOrCreateSession(uuid, name, remoteIp, transport, wsConn, null, null)
+            ?: return boundSessionId
         val button = obj.optString("button", "primary").trim().ifEmpty { "primary" }
         val action = obj.optString("action", "down").trim().lowercase()
         val tsMs = obj.optLong("ts_ms", SystemClock.elapsedRealtime()) and 0xFFFFFFFFL
@@ -891,37 +974,44 @@ class PhoneImuReceiver(
         wsConn: WsClientConn?,
         axes: String?,
         sampleRate: Int?
-    ): PhoneSession {
+    ): PhoneSession? {
         val now = SystemClock.elapsedRealtime()
+        val safeName = name.take(MAX_DEVICE_NAME_LEN)
         var session = sessionsById[uuid]
         var createdNew = false
         if (session == null) {
-            val candidate = PhoneSession(
-                id = uuid,
-                name = name,
-                remoteIp = remoteIp,
-                transport = transport,
-                defaultAxes = axes ?: "phone_portrait",
-                sampleRateHz = sampleRate ?: 100
-            ).apply {
-                this.wsConn = wsConn
-                this.lastSeenMs = now
-            }
-            val raced = sessionsById.putIfAbsent(uuid, candidate)
-            if (raced == null) {
-                session = candidate
-                createdNew = true
-            } else {
-                session = raced
+            synchronized(sessionCreateLock) {
+                session = sessionsById[uuid]
+                if (session == null) {
+                    if (sessionsById.size >= MAX_SESSIONS) {
+                        Log.w(TAG, "Rejecting phone IMU session ($uuid) from $remoteIp: max sessions ($MAX_SESSIONS) reached")
+                        return null
+                    }
+                    val candidate = PhoneSession(
+                        id = uuid,
+                        name = safeName,
+                        remoteIp = remoteIp,
+                        transport = transport,
+                        defaultAxes = axes ?: "phone_portrait",
+                        sampleRateHz = sampleRate ?: 100
+                    ).apply {
+                        this.wsConn = wsConn
+                        this.lastSeenMs = now
+                    }
+                    sessionsById[uuid] = candidate
+                    session = candidate
+                    createdNew = true
+                }
             }
         }
+        val resolvedSession = session ?: return null
 
         if (createdNew) {
-            Log.i(TAG, "Phone IMU connected: $name ($uuid) via $transport from $remoteIp")
+            Log.i(TAG, "Phone IMU connected: $safeName ($uuid) via $transport from $remoteIp")
             DebugTelemetry.record(
                 "phone_imu.connect",
                 mapOf(
-                    "name" to name,
+                    "name" to safeName,
                     "uuid" to uuid.toString(),
                     "transport" to transport,
                     "ip" to remoteIp,
@@ -930,35 +1020,35 @@ class PhoneImuReceiver(
                 )
             )
             notifyDevicesChanged(immediate = true)
-            return session
+            return resolvedSession
         }
 
         var oldConnToClose: WsClientConn? = null
         var nameChanged = false
-        synchronized(session.lock) {
-            session.lastSeenMs = now
-            session.remoteIp = remoteIp
-            if (name.isNotBlank() && session.name != name) {
-                session.name = name
+        synchronized(resolvedSession.lock) {
+            resolvedSession.lastSeenMs = now
+            resolvedSession.remoteIp = remoteIp
+            if (safeName.isNotBlank() && resolvedSession.name != safeName) {
+                resolvedSession.name = safeName
                 nameChanged = true
             }
-            if (axes != null) session.defaultAxes = axes
-            if (sampleRate != null) session.sampleRateHz = sampleRate
+            if (axes != null) resolvedSession.defaultAxes = axes
+            if (sampleRate != null) resolvedSession.sampleRateHz = sampleRate
             if (wsConn != null) {
-                if (session.wsConn != null && session.wsConn !== wsConn) {
-                    oldConnToClose = session.wsConn
+                if (resolvedSession.wsConn != null && resolvedSession.wsConn !== wsConn) {
+                    oldConnToClose = resolvedSession.wsConn
                 }
-                session.wsConn = wsConn
-                session.transport = "ws"
-            } else if (session.wsConn == null) {
-                session.transport = transport
+                resolvedSession.wsConn = wsConn
+                resolvedSession.transport = "ws"
+            } else if (resolvedSession.wsConn == null) {
+                resolvedSession.transport = transport
             }
         }
         oldConnToClose?.closeQuietly()
         if (nameChanged) {
             notifyDevicesChanged(immediate = false)
         }
-        return session
+        return resolvedSession
     }
 
     private fun expireIdleSessions() {
@@ -1004,7 +1094,25 @@ class PhoneImuReceiver(
         }, 500L)
     }
 
-    private fun sendUdpText(target: SocketAddress, text: String) {
+    private fun allowUdpReply(remoteIp: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val prev = lastUdpReplyMsByIp[remoteIp]
+        if (prev != null && (now - prev) < UDP_REPLY_MIN_INTERVAL_MS) {
+            return false
+        }
+        if (prev == null && lastUdpReplyMsByIp.size >= MAX_UDP_RATE_LIMIT_ENTRIES) {
+            val cutoff = now - UDP_REPLY_MIN_INTERVAL_MS
+            lastUdpReplyMsByIp.entries.removeIf { it.value < cutoff }
+            if (lastUdpReplyMsByIp.size >= MAX_UDP_RATE_LIMIT_ENTRIES) {
+                return false
+            }
+        }
+        lastUdpReplyMsByIp[remoteIp] = now
+        return true
+    }
+
+    private fun sendUdpText(target: SocketAddress, remoteIp: String, text: String) {
+        if (!allowUdpReply(remoteIp)) return
         val ds = udpSocket ?: return
         try {
             val bytes = text.toByteArray(StandardCharsets.UTF_8)

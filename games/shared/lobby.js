@@ -1144,7 +1144,13 @@ function renderDevices() {
   for (const dev of devices) {
     const chip = document.createElement('span');
     chip.className = 'device-chip';
-    chip.innerHTML = `<span class="led live" aria-hidden="true"></span><span>${dev.name}</span>`;
+    const led = document.createElement('span');
+    led.className = 'led live';
+    led.setAttribute('aria-hidden', 'true');
+    const nameEl = document.createElement('span');
+    nameEl.textContent = dev.name != null ? String(dev.name) : '';
+    chip.appendChild(led);
+    chip.appendChild(nameEl);
     deviceChips.appendChild(chip);
   }
 }

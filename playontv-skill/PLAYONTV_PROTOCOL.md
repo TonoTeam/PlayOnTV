@@ -1,6 +1,6 @@
 # PlayOnTV ↔ DSH bot 对接协议文档（v1）
 
-本文档用于 `DSH bot` 手机端与 **PlayOnTV 电视端（`com.voicestick.tv`）** 的直接对接，涵盖两件事：
+本文档用于 `DSH bot` 手机端与 **PlayOnTV 电视端（`com.tonoteam.playontv`）** 的直接对接，涵盖两件事：
 1. **应用部署 / 唤起 / 调试**（完全复用 `DSH bot` 现有 ADB MCP 工具，零新增网络协议）
 2. **体感与手柄传输**（采用行业标准 **Cemuhook DSU v1001 UDP 协议**，电视侧自动转为 W3C 标准网页事件）
 
@@ -12,13 +12,13 @@
 
 | 项目 | 值 |
 |---|---|
-| 电视端包名 | `com.voicestick.tv`（Activity：`com.voicestick.tv.MainActivity`，`singleTask`） |
-| 动态应用目录 | `/sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>/` |
+| 电视端包名 | `com.tonoteam.playontv`（Activity：`com.tonoteam.playontv.MainActivity`，`singleTask`） |
+| 动态应用目录 | `/sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>/` |
 | `<app-id>` 合法格式 | `^[A-Za-z0-9._-]{1,64}$`（不可为 `.` 或 `..`，不可含路径分隔符） |
 | 电视端 DSU UDP 监听端口 | **`udp://0.0.0.0:26760`**（标准 Cemuhook DSU v1001） |
 | 电视端本地 HTTP（仅回环） | `http://127.0.0.1:8788`（动态应用挂载于 `/apps/<app-id>/`） |
 | 电视端内置离线库（网页可用） | `/sdk/w3c-bridge.js`（自动注入）、`/tv-vendor-three.js`（Chrome 66 Three.js）、`/sdk/motion.js`（旧版兼容） |
-| Logcat 关键 Tag | `VoiceStickTV`、`DsuMotionReceiver`、`LocalGameHTTP`、`PlayOnTVAppStore` |
+| Logcat 关键 Tag | `PlayOnTV`、`DsuMotionReceiver`、`LocalGameHTTP`、`PlayOnTVAppStore` |
 
 ---
 
@@ -27,7 +27,7 @@
 ### 1. 应用目录与清单 `playontv.json`
 每个应用推送为一个独立子目录：
 ```text
-/sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>/
+/sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>/
 ├── playontv.json   # 可选；无此文件时，只要存在 index.html 也会自动识别
 ├── index.html      # 入口文件（或由 playontv.json 的 entry 指定）
 └── cover.jpg       # 可选 16:9 封面（支持 cover.jpg / cover.png，缺省自动生成渐变卡片）
@@ -44,7 +44,7 @@
 }
 ```
 - `type`：`"game"`（默认）或 `"app"`（大屏大厅右上角显示「自定义」或「应用」角标）。
-- 卸载动态应用：直接删除对应目录 `rm -rf /sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>`，随后调 `playontv://home` 刷新大厅。
+- 卸载动态应用：直接删除对应目录 `rm -rf /sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>`，随后调 `playontv://home` 刷新大厅。
 
 ### 2. Deep Link 控制契约（`android_open_uri` / `am start -a android.intent.action.VIEW -d ...`）
 
@@ -56,8 +56,8 @@
 | `playontv://dsu?host=<ip>&port=26760` | 让电视主动向指定 IP:Port 的标准 DSU Server 发送 `DSUC 0x100001 / 0x100002` 订阅包（每 1.5s 保活） |
 
 ### 3. 调试回读格式（`android_logcat`）
-- **JS 运行错误**（`VoiceStickTV`）：`[Web ERROR] <message>`
-- **自动 5 秒性能遥测**（`VoiceStickTV`，动态 `/apps/` 页面自动注入）：
+- **JS 运行错误**（`PlayOnTV`）：`[Web ERROR] <message>`
+- **自动 5 秒性能遥测**（`PlayOnTV`，动态 `/apps/` 页面自动注入）：
   ```text
   [Perf] fps=59.1 avg_ms=16.9 jank=1 canvas=1600x900 url=http://127.0.0.1:8788/apps/<app-id>/index.html
   ```
@@ -108,8 +108,8 @@ PlayOnTV 电视端实现了完整的标准 Cemuhook DSU v1001 解析器，支持
 | `42` | 1 | `uint8` | Right Stick X | `0`..`255`（`128` 居中） |
 | `43` | 1 | `uint8` | Right Stick Y | `0`..`255`（`128` 居中） |
 | `44..53` | 10 | `bytes` | 模拟键占位 | 填 `0` 即可 |
-| `54` | 1 | `uint8` | L2 Analog | 左扳机模拟量 `0..255`（优先于 `b17 & 0x01`） |
-| `55` | 1 | `uint8` | R2 Analog | 右扳机模拟量 `0..255`（优先于 `b17 & 0x02`） |
+| `54` | 1 | `uint8` | R2 Analog | 右扳机模拟量 `0..255`（优先于 `b17 & 0x02`） |
+| `55` | 1 | `uint8` | L2 Analog | 左扳机模拟量 `0..255`（优先于 `b17 & 0x01`） |
 | `56..67` | 12 | `bytes` | Touchpad 占位 | 填 `0` 即可 |
 | `68` | 8 | `uint64` | Motion Timestamp | 传感器时间戳（**微秒 μs**，单调递增，用于姿态融合计算 `dt`） |
 | `76` | 4 | `float32` | Accel X | X 轴加速度，单位 **`g`**（`1g ≈ 9.80665 m/s²`） |
@@ -141,7 +141,7 @@ buf[30] = 0x05; buf[31] = 1
 struct.pack_into('<I', buf, 32, packet_no)
 buf[36] = b16; buf[37] = b17; buf[38] = home_btn
 buf[40:44] = bytes([lx, ly, rx, ry])                # 128 = 居中
-buf[54] = l2_analog; buf[55] = r2_analog
+buf[54] = r2_analog; buf[55] = l2_analog
 struct.pack_into('<Q', buf, 68, timestamp_us)
 struct.pack_into('<ffffff', buf, 76, ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps)
 struct.pack_into('<I', buf, 8, zlib.crc32(buf) & 0xFFFFFFFF)

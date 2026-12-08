@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.os.SystemClock
-import com.voicestick.tv.protocol.VoiceStickCodec
+import com.tonoteam.playontv.protocol.VoiceStickCodec
 import java.util.UUID
 
 /**

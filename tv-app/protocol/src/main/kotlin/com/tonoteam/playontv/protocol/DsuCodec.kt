@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -155,7 +155,9 @@ object DsuCodec {
         if (msgType != MSG_DATA) return null
 
         val p = 20 // payload start
-        val slot = (data[p + 0].toInt() and 0xFF).coerceIn(0, 3)
+        val rawSlot = data[p + 0].toInt() and 0xFF
+        if (rawSlot > 3) return null
+        val slot = rawSlot
         val state = data[p + 1].toInt() and 0xFF
         val connectedByte = data[p + 11].toInt() and 0xFF
 
@@ -186,8 +188,9 @@ object DsuCodec {
         val rxRaw = data[p + 22].toInt() and 0xFF
         val ryRaw = data[p + 23].toInt() and 0xFF
 
-        val l2Analog = (data[p + 34].toInt() and 0xFF) / 255f
-        val r2Analog = (data[p + 35].toInt() and 0xFF) / 255f
+        // Standard Cemuhook DSU v1001 analog triggers: payload[34] (byte 54) = R2, payload[35] (byte 55) = L2
+        val r2Analog = (data[p + 34].toInt() and 0xFF) / 255f
+        val l2Analog = (data[p + 35].toInt() and 0xFF) / 255f
 
         val buttons = FloatArray(17)
         buttons[0] = if ((b17 and 0x20) != 0) 1f else 0f // A / Cross

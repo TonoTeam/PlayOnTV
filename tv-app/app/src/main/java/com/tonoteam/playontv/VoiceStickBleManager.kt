@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -35,6 +35,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Redmi/Xiaomi/Android TV hardened BLE GATT Central for VoiceStick Protocol v2.
@@ -610,6 +611,14 @@ class VoiceStickBleManager(private val context: Context) {
 
     // ==================== PER-DEVICE BLE GATT SESSION ====================
 
+    private enum class GattOpKind {
+        MTU,
+        DISCOVER,
+        READ,
+        DESC_WRITE,
+        CHAR_WRITE
+    }
+
     private inner class DeviceSession(
         val device: BluetoothDevice,
         var name: String
@@ -668,7 +677,9 @@ class VoiceStickBleManager(private val context: Context) {
         private var currentHz = 0
 
         private val opQueue = ArrayDeque<GattOp>()
+        private val opIdGen = AtomicLong(0L)
         private var activeOp: GattOp? = null
+        private var activeOpId: Long = 0L
         private var opTimeoutRunnable: Runnable? = null
 
         private var closed = false
@@ -680,7 +691,12 @@ class VoiceStickBleManager(private val context: Context) {
         private var connectTimeoutRunnable: Runnable? = null
         private var bondWatchdogRunnable: Runnable? = null
 
-        private inner class GattOp(val name: String, val run: () -> Boolean)
+        private inner class GattOp(
+            val id: Long,
+            val kind: GattOpKind,
+            val name: String,
+            val run: () -> Boolean
+        )
 
         fun isConnectingOrConnected(): Boolean =
             !closed && (connState == BluetoothProfile.STATE_CONNECTED || connState == BluetoothProfile.STATE_CONNECTING)
@@ -802,8 +818,8 @@ class VoiceStickBleManager(private val context: Context) {
         private fun startServiceDiscovery(g: BluetoothGatt) {
             statusLabel = "发现服务中…"
             notifyDevicesChanged()
-            enqueueOp("requestMtu") { g.requestMtu(247) }
-            enqueueOp("discoverServices") { g.discoverServices() }
+            enqueueOp(GattOpKind.MTU, "requestMtu") { g.requestMtu(247) }
+            enqueueOp(GattOpKind.DISCOVER, "discoverServices") { g.discoverServices() }
         }
 
         fun onBondedReady() {
@@ -837,10 +853,10 @@ class VoiceStickBleManager(private val context: Context) {
             }, 1800L)
         }
 
-        private fun enqueueOp(opName: String, block: () -> Boolean) {
+        private fun enqueueOp(kind: GattOpKind, opName: String, block: () -> Boolean) {
             mainHandler.post {
                 if (closed || gatt == null) return@post
-                opQueue.addLast(GattOp(opName, block))
+                opQueue.addLast(GattOp(opIdGen.incrementAndGet(), kind, opName, block))
                 drainQueue()
             }
         }
@@ -849,10 +865,14 @@ class VoiceStickBleManager(private val context: Context) {
             if (activeOp != null || closed) return
             val next = opQueue.pollFirst() ?: return
             activeOp = next
+            activeOpId = next.id
             val timeout = Runnable {
+                if (activeOp?.id != next.id) return@Runnable
                 addLog("[$name] GATT 超时: ${next.name}")
                 DebugTelemetry.record("ble.gatt.op_timeout", mapOf("ok" to false, "name" to name, "op" to next.name))
+                opTimeoutRunnable = null
                 activeOp = null
+                activeOpId = 0L
                 drainQueue()
             }
             opTimeoutRunnable = timeout
@@ -863,14 +883,18 @@ class VoiceStickBleManager(private val context: Context) {
                 addLog("[$name] GATT 异常 ${next.name}: ${t.message}")
                 false
             }
-            if (!ok) completeOp()
+            if (!ok) completeOp(expectedOpId = next.id)
         }
 
-        private fun completeOp() {
+        private fun completeOp(expectedKind: GattOpKind? = null, expectedOpId: Long? = null) {
             mainHandler.post {
+                val current = activeOp ?: return@post
+                if (expectedOpId != null && current.id != expectedOpId) return@post
+                if (expectedKind != null && current.kind != expectedKind) return@post
                 opTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                 opTimeoutRunnable = null
                 activeOp = null
+                activeOpId = 0L
                 drainQueue()
             }
         }
@@ -881,6 +905,7 @@ class VoiceStickBleManager(private val context: Context) {
                 opTimeoutRunnable = null
                 opQueue.clear()
                 activeOp = null
+                activeOpId = 0L
             }
         }
 
@@ -973,11 +998,11 @@ class VoiceStickBleManager(private val context: Context) {
                 if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) attMtu = mtu
                 addLog("[$name] MTU=$attMtu")
                 DebugTelemetry.record("ble.gatt.mtu", mapOf("name" to name, "mtu" to attMtu, "status" to status, "ok" to (status == BluetoothGatt.GATT_SUCCESS)))
-                completeOp()
+                completeOp(expectedKind = GattOpKind.MTU)
             }
 
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-                completeOp()
+                completeOp(expectedKind = GattOpKind.DISCOVER)
                 val svc = if (status == BluetoothGatt.GATT_SUCCESS) g.getService(VoiceStickProtocol.SERVICE_UUID) else null
                 DebugTelemetry.record(
                     "ble.gatt.services",
@@ -989,7 +1014,7 @@ class VoiceStickBleManager(private val context: Context) {
                         addLog("[$name] 重试发现服务 (status=$status)")
                         mainHandler.postDelayed({
                             if (!closed && connState == BluetoothProfile.STATE_CONNECTED) {
-                                enqueueOp("discoverServicesRetry") { g.discoverServices() }
+                                enqueueOp(GattOpKind.DISCOVER, "discoverServicesRetry") { g.discoverServices() }
                             }
                         }, 600L)
                         return
@@ -1028,7 +1053,7 @@ class VoiceStickBleManager(private val context: Context) {
             }
 
             override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-                completeOp()
+                completeOp(expectedKind = GattOpKind.DESC_WRITE)
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     addLog("[$name] CCCD 写入失败 status=$status")
                     DebugTelemetry.record("ble.gatt.cccd_fail", mapOf("ok" to false, "name" to name, "status" to status, "char" to descriptor.characteristic.uuid.toString()))
@@ -1051,7 +1076,7 @@ class VoiceStickBleManager(private val context: Context) {
             }
 
             override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-                completeOp()
+                completeOp(expectedKind = GattOpKind.CHAR_WRITE)
             }
 
             override fun onCharacteristicChanged(
@@ -1078,14 +1103,14 @@ class VoiceStickBleManager(private val context: Context) {
             if (auth != null) {
                 statusLabel = "蓝牙加密校验中…"
                 notifyDevicesChanged()
-                enqueueOp("readAuthorized") { g.readCharacteristic(auth) }
+                enqueueOp(GattOpKind.READ, "readAuthorized") { g.readCharacteristic(auth) }
             } else {
                 enableNotifications()
             }
         }
 
         private fun handleAuthRead(char: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-            completeOp()
+            completeOp(expectedKind = GattOpKind.READ)
             if (char.uuid != VoiceStickProtocol.AUTHORIZED_UUID) return
             val authed = status == BluetoothGatt.GATT_SUCCESS && value.isNotEmpty() && value[0].toInt() == 1
             addLog("[$name] 授权校验 status=$status authed=$authed bond=${device.bondState}")
@@ -1129,7 +1154,7 @@ class VoiceStickBleManager(private val context: Context) {
         }
 
         private fun enableCccd(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
-            enqueueOp("enableNotify:${ch.uuid}") {
+            enqueueOp(GattOpKind.DESC_WRITE, "enableNotify:${ch.uuid}") {
                 g.setCharacteristicNotification(ch, true)
                 val desc = ch.getDescriptor(VoiceStickProtocol.CCCD_UUID) ?: return@enqueueOp false
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -1333,7 +1358,7 @@ class VoiceStickBleManager(private val context: Context) {
                 BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             }
             for (frame in frames) {
-                enqueueOp("writeCtrl(${frame.size}B)") {
+                enqueueOp(GattOpKind.CHAR_WRITE, "writeCtrl(${frame.size}B)") {
                     if (Build.VERSION.SDK_INT >= 33) {
                         g.writeCharacteristic(rx, frame, writeType) == BluetoothStatusCodes.SUCCESS
                     } else {

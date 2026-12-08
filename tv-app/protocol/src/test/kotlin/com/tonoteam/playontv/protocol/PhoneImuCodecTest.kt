@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -84,6 +84,8 @@ class PhoneImuCodecTest {
         assertNull(PhoneImuCodec.decodeBinaryFrame(valid.copyOf(39)))
         assertNull(PhoneImuCodec.decodeBinaryFrame(valid, len = 39))
         assertNull(PhoneImuCodec.decodeBinaryFrame(valid, len = 41))
+        assertNull(PhoneImuCodec.decodeBinaryFrame(valid.copyOf(41)))
+        assertNull(PhoneImuCodec.decodeBinaryFrame(valid.copyOf(64), len = 41))
 
         val badMagic = valid.copyOf().also { it[0] = 0x01 }
         assertNull(PhoneImuCodec.decodeBinaryFrame(badMagic))

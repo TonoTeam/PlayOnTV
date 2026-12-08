@@ -76,15 +76,15 @@ val transpileTvGames by tasks.registering(Exec::class) {
 }
 
 android {
-    namespace = "com.voicestick.tv"
+    namespace = "com.tonoteam.playontv"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.voicestick.tv"
+        applicationId = "com.tonoteam.playontv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 1
+        versionName = "0.1.0"
     }
 
     buildTypes {

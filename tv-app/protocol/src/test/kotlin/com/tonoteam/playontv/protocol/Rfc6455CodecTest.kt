@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv.protocol
+package com.tonoteam.playontv.protocol
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Rfc6455CodecTest {
@@ -106,13 +108,20 @@ class Rfc6455CodecTest {
 
     @Test
     fun rejects64BitLengthWithMsbSetWithoutThrowing() {
-        // Craft header: FIN=1, OP_TEXT, MASK=0, len=127, 64-bit length = 0x8000000000000001 (negative signed Long)
-        val malicious = byteArrayOf(
+        // Craft header: FIN=1, OP_TEXT, MASK=1, len=127, 64-bit length = 0x8000000000000001 (negative signed Long)
+        val maliciousMasked = byteArrayOf(
+            (0x80 or Rfc6455Codec.OP_TEXT).toByte(),
+            (0x80 or 127).toByte(),
+            0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01
+        )
+        assertNull(Rfc6455Codec.readMessage(ByteArrayInputStream(maliciousMasked)))
+
+        val maliciousUnmasked = byteArrayOf(
             (0x80 or Rfc6455Codec.OP_TEXT).toByte(),
             127.toByte(),
             0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01
         )
-        assertNull(Rfc6455Codec.readMessage(ByteArrayInputStream(malicious)))
+        assertNull(Rfc6455Codec.readMessage(ByteArrayInputStream(maliciousUnmasked), requireMasked = false))
     }
 
     @Test
@@ -164,10 +173,100 @@ class Rfc6455CodecTest {
         for (size in listOf(0, 12, 125, 126, 1024, 65535, 70_000)) {
             val payload = ByteArray(size) { ((it * 13 + 5) and 0xFF).toByte() }
             val encoded = Rfc6455Codec.encodeServerFrame(Rfc6455Codec.OP_BINARY, payload)
-            val decoded = Rfc6455Codec.readMessage(ByteArrayInputStream(encoded))
+            val decoded = Rfc6455Codec.readMessage(ByteArrayInputStream(encoded), requireMasked = false)
             assertNotNull("Failed round-trip for size=$size", decoded)
             assertEquals(Rfc6455Codec.OP_BINARY, decoded!!.opcode)
             assertArrayEquals(payload, decoded.payload)
         }
+    }
+
+    @Test
+    fun rejectsUnmaskedClientFrameWhenRequireMaskedIsTrue() {
+        val payload = "unmasked".toByteArray(StandardCharsets.UTF_8)
+        val unmasked = buildClientFrame(
+            fin = true,
+            opcode = Rfc6455Codec.OP_TEXT,
+            payload = payload,
+            maskKey = null
+        )
+        assertNull(Rfc6455Codec.readMessage(ByteArrayInputStream(unmasked), requireMasked = true))
+        assertNull(Rfc6455Codec.readMessage(ByteArrayInputStream(unmasked)))
+
+        val allowed = Rfc6455Codec.readMessage(ByteArrayInputStream(unmasked), requireMasked = false)
+        assertNotNull(allowed)
+        assertArrayEquals(payload, allowed!!.payload)
+    }
+
+    @Test
+    fun rejectsNonZeroRsvBitsAndReservedOpcodes() {
+        val payload = "hi".toByteArray(StandardCharsets.UTF_8)
+        for (rsv in listOf(0x40, 0x20, 0x10, 0x70)) {
+            val frame = buildClientFrame(fin = true, opcode = Rfc6455Codec.OP_TEXT, payload = payload)
+            frame[0] = (frame[0].toInt() or rsv).toByte()
+            assertNull("Expected RSV=0x${rsv.toString(16)} to be rejected", Rfc6455Codec.readMessage(ByteArrayInputStream(frame)))
+        }
+
+        for (reservedOp in listOf(0x3, 0x4, 0x5, 0x6, 0x7, 0xB, 0xC, 0xD, 0xE, 0xF)) {
+            val frame = buildClientFrame(fin = true, opcode = reservedOp, payload = payload)
+            assertNull("Expected reserved opcode 0x${reservedOp.toString(16)} to be rejected", Rfc6455Codec.readMessage(ByteArrayInputStream(frame)))
+        }
+    }
+
+    @Test
+    fun isValidUpgradeRequestValidatesHeaders() {
+        val valid = mapOf(
+            "upgrade" to "websocket",
+            "sec-websocket-version" to "13",
+            "sec-websocket-key" to "dGhlIHNhbXBsZSBub25jZQ=="
+        )
+        assertTrue(Rfc6455Codec.isValidUpgradeRequest(valid))
+
+        val validMixedCase = mapOf(
+            "Upgrade" to "WebSocket",
+            "Sec-WebSocket-Version" to " 13 ",
+            "Sec-WebSocket-Key" to "abc123=="
+        )
+        assertTrue(Rfc6455Codec.isValidUpgradeRequest(validMixedCase))
+
+        // Invalid cases
+        assertFalse(Rfc6455Codec.isValidUpgradeRequest(valid - "upgrade"))
+        assertFalse(Rfc6455Codec.isValidUpgradeRequest(valid + ("upgrade" to "h2c")))
+        assertFalse(Rfc6455Codec.isValidUpgradeRequest(valid - "sec-websocket-version"))
+        assertFalse(Rfc6455Codec.isValidUpgradeRequest(valid + ("sec-websocket-version" to "8")))
+        assertFalse(Rfc6455Codec.isValidUpgradeRequest(valid - "sec-websocket-key"))
+        assertFalse(Rfc6455Codec.isValidUpgradeRequest(valid + ("sec-websocket-key" to "   ")))
+    }
+
+    @Test
+    fun invokesOnControlFrameForInterleavedPingDuringFragmentedTextMessage() {
+        val pingPayload = "hb-42".toByteArray(StandardCharsets.UTF_8)
+        val part1 = buildClientFrame(
+            fin = false,
+            opcode = Rfc6455Codec.OP_TEXT,
+            payload = "hello ".toByteArray(StandardCharsets.UTF_8)
+        )
+        val interleavedPing = buildClientFrame(
+            fin = true,
+            opcode = Rfc6455Codec.OP_PING,
+            payload = pingPayload
+        )
+        val part2 = buildClientFrame(
+            fin = true,
+            opcode = Rfc6455Codec.OP_CONTINUATION,
+            payload = "playontv".toByteArray(StandardCharsets.UTF_8)
+        )
+
+        val seenControls = ArrayList<Rfc6455Codec.WsFrame>()
+        val msg = Rfc6455Codec.readMessage(
+            input = ByteArrayInputStream(part1 + interleavedPing + part2),
+            onControlFrame = { seenControls.add(it) }
+        )
+
+        assertNotNull(msg)
+        assertEquals(Rfc6455Codec.OP_TEXT, msg!!.opcode)
+        assertEquals("hello playontv", String(msg.payload, StandardCharsets.UTF_8))
+        assertEquals(1, seenControls.size)
+        assertEquals(Rfc6455Codec.OP_PING, seenControls[0].opcode)
+        assertArrayEquals(pingPayload, seenControls[0].payload)
     }
 }

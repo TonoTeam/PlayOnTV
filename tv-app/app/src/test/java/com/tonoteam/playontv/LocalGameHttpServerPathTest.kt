@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,5 +120,38 @@ class LocalGameHttpServerPathTest {
         if (createdLink) {
             assertNull(PlayOnTVAppStore.isSafeRelativePath(appDir, "evil_link.html"))
         }
+    }
+
+    @Test
+    fun decodeUrlPath_preservesPlusAndRejectsMalformedPercent() {
+        assertEquals("/apps/foo+bar/a b.js", LocalGameHttpServer.decodeUrlPath("/apps/foo+bar/a%20b.js"))
+        assertEquals("/apps/a+b/中文.html", LocalGameHttpServer.decodeUrlPath("/apps/a%2Bb/%E4%B8%AD%E6%96%87.html"))
+        assertEquals("/plain/path", LocalGameHttpServer.decodeUrlPath("/plain/path"))
+        assertNull(LocalGameHttpServer.decodeUrlPath("/apps/bad%ZZpath"))
+        assertNull(LocalGameHttpServer.decodeUrlPath("/apps/trunc%2"))
+        assertNull(LocalGameHttpServer.decodeUrlPath("/apps/trailing%"))
+    }
+
+    @Test
+    fun rewriteDynamicHtml_withoutClosingHead_preservesDoctypeAtStart() {
+        val withHtmlTag = "<!DOCTYPE html><html lang=\"en\"><body><h1>Game</h1></body></html>"
+        val rewrittenWithHtml = LocalGameHttpServer.rewriteDynamicHtml(withHtmlTag, perfScript = "<script>perf()</script>")
+        assertTrue(rewrittenWithHtml.startsWith("<!DOCTYPE html>"))
+        assertTrue(rewrittenWithHtml.contains("""<html lang="en"><script src="/sdk/w3c-bridge.js"></script><body>"""))
+        assertTrue(rewrittenWithHtml.contains("<script>perf()</script></body>"))
+
+        val doctypeOnly = "<!DOCTYPE html><body><h1>Minimal</h1></body>"
+        val rewrittenDoctypeOnly = LocalGameHttpServer.rewriteDynamicHtml(doctypeOnly, perfScript = "<script>perf()</script>")
+        assertTrue(rewrittenDoctypeOnly.startsWith("<!DOCTYPE html>"))
+        assertTrue(rewrittenDoctypeOnly.contains("""<!DOCTYPE html><script src="/sdk/w3c-bridge.js"></script><body>"""))
+    }
+
+    @Test
+    fun isReservedBuiltinId_blocksTennisAndAllowsCustomIds() {
+        assertTrue(PlayOnTVAppStore.isReservedBuiltinId("tennis"))
+        assertTrue(PlayOnTVAppStore.isReservedBuiltinId("TENNIS"))
+        assertTrue(PlayOnTVAppStore.isReservedBuiltinId(" tennis "))
+        assertFalse(PlayOnTVAppStore.isReservedBuiltinId("tennis-2"))
+        assertFalse(PlayOnTVAppStore.isReservedBuiltinId("my-game"))
     }
 }

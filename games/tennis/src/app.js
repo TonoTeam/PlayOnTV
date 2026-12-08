@@ -198,7 +198,7 @@ function renderStep1UI() {
     obTitle.textContent = devices.length ? '挥动设备或点击下方选择球拍' : '等待 VoiceStick 设备连接…';
     obDesc.textContent = devices.length
       ? '你可以点「重新挥拍识别」轻挥绑定，或直接点击下方设备名绑定。'
-      : '请确认菜单栏 VoiceStickApp 已运行并连上 StickS3；也可先点右侧用模拟传感器完整体验流程。';
+      : '请在 PlayOnTV 首页连接蓝牙体感手柄、手机 IMU 或 DSU 手柄；也可先点右侧用模拟传感器完整体验流程。';
     obPrimaryBtn.textContent = '重新挥拍识别';
     obSecondaryBtn.textContent = '暂用模拟传感器体验';
   }

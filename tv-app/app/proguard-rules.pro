@@ -8,18 +8,12 @@
 }
 
 # Preserve WebView JS bridge exposed as window.__vsNative
--keep class com.voicestick.tv.MainActivity$TvPerfBridge {
+-keep class com.tonoteam.playontv.MainActivity$TvPerfBridge {
     *;
 }
 
-# Preserve manifest-registered boot/STR BroadcastReceiver
--keep public class com.voicestick.tv.AdbHealBootReceiver {
+# Preserve manifest-registered boot/package-replace BroadcastReceiver
+-keep public class com.tonoteam.playontv.AdbHealBootReceiver {
     public <init>();
     public void onReceive(android.content.Context, android.content.Intent);
 }
-
-# Keep JSON & AndroidX WebKit reflective/interop surfaces intact
--keep class org.json.** { *; }
--keep class androidx.webkit.** { *; }
--dontwarn org.json.**
--dontwarn androidx.webkit.**

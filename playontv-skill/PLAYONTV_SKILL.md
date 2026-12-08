@@ -14,7 +14,7 @@
   - 动态应用挂载点：`http://127.0.0.1:8788/apps/<app-id>/`
   - 体感 WebSocket 桥：`ws://127.0.0.1:47892`（已整合手机局域网 IMU `47893/47894` 与蓝牙体感棒）
 - **电视端目录**（ADB 可直接读写，无需 Root）：
-  - `/sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>/`
+  - `/sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>/`
 
 ---
 
@@ -96,17 +96,17 @@ PlayOnTV 电视端原生监听行业标准 **Cemuhook DSU（UDP `26760`）**，�
 1. **创建目录并推送静态包**（Worker shell / `adb push`）：
    ```bash
    # 先在电视上确保应用目录存在（android_shell）
-   mkdir -p /sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>
+   mkdir -p /sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>
    # 逐文件或目录推送（Worker adb push）
-   adb push /dsh/workspace/<app-id>/playontv.json /sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>/playontv.json
-   adb push /dsh/workspace/<app-id>/index.html    /sdcard/Android/data/com.voicestick.tv/files/apps/<app-id>/index.html
+   adb push ./my-app/playontv.json /sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>/playontv.json
+   adb push ./my-app/index.html    /sdcard/Android/data/com.tonoteam.playontv/files/apps/<app-id>/index.html
    ```
 2. **唤起 PlayOnTV 直接运行/热重载**（`android_open_uri`）：
    - 打开刚推的应用：`playontv://open/<app-id>`
    - 直接试玩在线网页（如 GitHub Pages）：`playontv://url?src=https%3A%2F%2F...`
    - 返回并刷新原生大厅：`playontv://home`
 3. **自动读取报错与真实 FPS**（`android_logcat`）：
-   - 过滤关键字 `VoiceStickTV`：
+   - 过滤关键字 `PlayOnTV`：
      - JS 报错会直接输出：`[Web ERROR] ...`
      - PlayOnTV 会为每个动态页面自动注入 5 秒性能探针，输出：`[Perf] fps=59.8 avg_ms=16.7 jank=0 canvas=1280x720 ...`
 4. **看画面验收**（`android_screenshot`）：

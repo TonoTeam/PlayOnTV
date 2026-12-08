@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.content.res.AssetManager
 import android.util.Log
 import com.mobiledebugkit.DebugTelemetry
-import java.io.BufferedReader
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
-import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Paths
 import java.util.concurrent.ExecutorService
@@ -40,12 +38,18 @@ class LocalGameHttpServer(
         private const val THREAD_POOL_SIZE = 12
         private const val STREAM_BUFFER_SIZE = 16 * 1024
         private const val MAX_REWRITE_BYTES = 4 * 1024 * 1024L
+        private const val MAX_HEADER_LINE_CHARS = 4096
+        private const val MAX_HEADER_LINES = 64
+        private const val BIND_RETRIES = 3
+        private const val BIND_RETRY_DELAY_MS = 250L
         private const val GAMES_ROOT = "games"
         private const val SDK_ROOT = "sdk"
         private const val VENDOR_ROOT = "vendor"
         private const val OFFLINE_CDN_ROOT = "offline_cdn"
         private val THREE_CDN_REGEX = Regex("""https://cdn\.jsdelivr\.net/npm/three@0\.\d+\.\d+/""")
         private val VIEWPORT_META_REGEX = Regex("""<meta\s+name="viewport"[^>]*>""", RegexOption.IGNORE_CASE)
+        private val HTML_OPEN_TAG_REGEX = Regex("""<html\b[^>]*>""", RegexOption.IGNORE_CASE)
+        private val DOCTYPE_TAG_REGEX = Regex("""<!doctype\b[^>]*>""", RegexOption.IGNORE_CASE)
         private const val VIEWPORT_META_REPLACEMENT =
             """<meta name="viewport" content="width=1280, initial-scale=1.0, user-scalable=no" />"""
 
@@ -100,6 +104,47 @@ class LocalGameHttpServer(
         }
 
         /**
+         * Percent-decodes an HTTP request target path as UTF-8 WITHOUT converting literal `+` to space.
+         * Returns `null` if a `%` escape is truncated or contains invalid hex digits.
+         */
+        internal fun decodeUrlPath(rawPath: String): String? {
+            val baos = ByteArrayOutputStream(rawPath.length)
+            var i = 0
+            val len = rawPath.length
+            while (i < len) {
+                val c = rawPath[i]
+                if (c == '%') {
+                    if (i + 2 >= len) return null
+                    val hi = hexDigit(rawPath[i + 1])
+                    val lo = hexDigit(rawPath[i + 2])
+                    if (hi < 0 || lo < 0) return null
+                    baos.write((hi shl 4) or lo)
+                    i += 3
+                } else if (c.code < 0x80) {
+                    baos.write(c.code)
+                    i++
+                } else {
+                    val end = if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(rawPath[i + 1])) {
+                        i + 2
+                    } else {
+                        i + 1
+                    }
+                    val bytes = rawPath.substring(i, end).toByteArray(StandardCharsets.UTF_8)
+                    baos.write(bytes)
+                    i = end
+                }
+            }
+            return String(baos.toByteArray(), StandardCharsets.UTF_8)
+        }
+
+        private fun hexDigit(c: Char): Int = when (c) {
+            in '0'..'9' -> c - '0'
+            in 'a'..'f' -> c - 'a' + 10
+            in 'A'..'F' -> c - 'A' + 10
+            else -> -1
+        }
+
+        /**
          * Plain string-splicing HTML injector immune to regex replacement `$` / `\` interpretation.
          */
         internal fun insertBeforeTag(
@@ -122,12 +167,43 @@ class LocalGameHttpServer(
             }
         }
 
+        private fun insertAfterMatchOrPrepend(html: String, snippet: String): String {
+            val htmlMatch = HTML_OPEN_TAG_REGEX.find(html)
+            if (htmlMatch != null) {
+                val pos = htmlMatch.range.last + 1
+                return buildString(html.length + snippet.length) {
+                    append(html, 0, pos)
+                    append(snippet)
+                    append(html, pos, html.length)
+                }
+            }
+            val doctypeMatch = DOCTYPE_TAG_REGEX.find(html)
+            if (doctypeMatch != null) {
+                val pos = doctypeMatch.range.last + 1
+                return buildString(html.length + snippet.length) {
+                    append(html, 0, pos)
+                    append(snippet)
+                    append(html, pos, html.length)
+                }
+            }
+            return snippet + html
+        }
+
         internal fun rewriteDynamicHtml(rawHtml: String, perfScript: String = DYNAMIC_PERF_SCRIPT): String {
             var text = THREE_CDN_REGEX.replace(rawHtml) { "/vendor/three/" }
             text = VIEWPORT_META_REGEX.replace(text) { VIEWPORT_META_REPLACEMENT }
             if (!text.contains("/sdk/w3c-bridge.js")) {
                 val w3cTag = """<script src="/sdk/w3c-bridge.js"></script>"""
-                text = insertBeforeTag(text, "</head>", w3cTag, prependIfMissing = true)
+                val headCloseIdx = text.indexOf("</head>", ignoreCase = true)
+                text = if (headCloseIdx >= 0) {
+                    buildString(text.length + w3cTag.length) {
+                        append(text, 0, headCloseIdx)
+                        append(w3cTag)
+                        append(text, headCloseIdx, text.length)
+                    }
+                } else {
+                    insertAfterMatchOrPrepend(text, w3cTag)
+                }
             }
             if (!text.contains("__vsNative.reportPerf")) {
                 text = insertBeforeTag(text, "</body>", perfScript, prependIfMissing = false)
@@ -188,11 +264,80 @@ class LocalGameHttpServer(
         }
     }
 
+    private enum class LineReadStatus { OK, EOF, TOO_LONG }
+    private data class LineReadResult(val status: LineReadStatus, val line: String = "")
+
+    private fun readLineBounded(input: InputStream, maxChars: Int = MAX_HEADER_LINE_CHARS): LineReadResult {
+        val sb = StringBuilder(minOf(maxChars, 256))
+        var readAny = false
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                return if (readAny) {
+                    if (sb.length > maxChars) LineReadResult(LineReadStatus.TOO_LONG)
+                    else LineReadResult(LineReadStatus.OK, sb.toString())
+                } else {
+                    LineReadResult(LineReadStatus.EOF)
+                }
+            }
+            readAny = true
+            if (b == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') {
+                    sb.setLength(sb.length - 1)
+                }
+                return if (sb.length > maxChars) {
+                    LineReadResult(LineReadStatus.TOO_LONG)
+                } else {
+                    LineReadResult(LineReadStatus.OK, sb.toString())
+                }
+            }
+            if (sb.length > maxChars) {
+                return LineReadResult(LineReadStatus.TOO_LONG)
+            }
+            sb.append(b.toChar())
+        }
+    }
+
     private fun acceptLoop() {
         try {
-            val ss = ServerSocket(port, 16, InetAddress.getByName("127.0.0.1"))
-            ss.reuseAddress = true
+            var boundSocket: ServerSocket? = null
+            var lastBindError: Throwable? = null
+            for (attempt in 0..BIND_RETRIES) {
+                if (!running) return
+                val candidate = ServerSocket()
+                try {
+                    candidate.reuseAddress = true
+                    candidate.bind(InetSocketAddress("127.0.0.1", port), 16)
+                    boundSocket = candidate
+                    break
+                } catch (t: Throwable) {
+                    lastBindError = t
+                    try {
+                        candidate.close()
+                    } catch (_: Throwable) {
+                    }
+                    if (attempt < BIND_RETRIES && running) {
+                        Log.w(TAG, "HTTP bind attempt ${attempt + 1} failed on port $port, retrying in ${BIND_RETRY_DELAY_MS}ms: ${t.message}")
+                        try {
+                            Thread.sleep(BIND_RETRY_DELAY_MS)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                    }
+                }
+            }
+            val ss = boundSocket ?: run {
+                if (running && lastBindError != null) throw lastBindError
+                return
+            }
             serverSocket = ss
+            if (!running) {
+                try {
+                    ss.close()
+                } catch (_: Throwable) {
+                }
+                return
+            }
             Log.i(TAG, "Local Game HTTP server listening on http://127.0.0.1:$port/")
             DebugTelemetry.record("http.server.start", mapOf("port" to port, "ok" to true))
             while (running) {
@@ -229,42 +374,99 @@ class LocalGameHttpServer(
     private fun handleClient(socket: Socket) {
         try {
             socket.soTimeout = 5000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
-            val requestLine = reader.readLine() ?: return
+            val input = BufferedInputStream(socket.getInputStream(), 8192)
+            val out = socket.getOutputStream()
+
+            val requestLineRes = readLineBounded(input, MAX_HEADER_LINE_CHARS)
+            when (requestLineRes.status) {
+                LineReadStatus.EOF -> return
+                LineReadStatus.TOO_LONG -> {
+                    writeResponse(
+                        out,
+                        431,
+                        "Request Header Fields Too Large",
+                        "text/plain; charset=utf-8",
+                        "Request line too long".toByteArray(StandardCharsets.UTF_8)
+                    )
+                    return
+                }
+                LineReadStatus.OK -> {}
+            }
+            val requestLine = requestLineRes.line
             val parts = requestLine.split(" ")
-            if (parts.size < 2) return
+            if (parts.size < 2) {
+                writeResponse(out, 400, "Bad Request", "text/plain; charset=utf-8", "Bad Request".toByteArray(StandardCharsets.UTF_8))
+                return
+            }
             val method = parts[0]
             val rawTarget = parts[1]
 
+            var headerCount = 0
             while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isEmpty()) break
+                val lineRes = readLineBounded(input, MAX_HEADER_LINE_CHARS)
+                when (lineRes.status) {
+                    LineReadStatus.EOF -> break
+                    LineReadStatus.TOO_LONG -> {
+                        writeResponse(
+                            out,
+                            431,
+                            "Request Header Fields Too Large",
+                            "text/plain; charset=utf-8",
+                            "Header line too long".toByteArray(StandardCharsets.UTF_8)
+                        )
+                        return
+                    }
+                    LineReadStatus.OK -> {
+                        if (lineRes.line.isEmpty()) break
+                        headerCount++
+                        if (headerCount > MAX_HEADER_LINES) {
+                            writeResponse(
+                                out,
+                                431,
+                                "Request Header Fields Too Large",
+                                "text/plain; charset=utf-8",
+                                "Too many headers".toByteArray(StandardCharsets.UTF_8)
+                            )
+                            return
+                        }
+                    }
+                }
             }
 
-            val out = socket.getOutputStream()
-            val rawPath = try {
-                URLDecoder.decode(rawTarget.substringBefore('?'), "UTF-8")
-            } catch (_: Throwable) {
+            if (method != "GET" && method != "HEAD") {
+                writeResponse(
+                    out,
+                    405,
+                    "Method Not Allowed",
+                    "text/plain; charset=utf-8",
+                    "Method Not Allowed".toByteArray(StandardCharsets.UTF_8),
+                    extraHeaders = "Allow: GET, HEAD\r\n"
+                )
+                return
+            }
+
+            val rawPath = decodeUrlPath(rawTarget.substringBefore('?')) ?: run {
                 writeResponse(out, 400, "Bad Request", "text/plain; charset=utf-8", "Bad Request".toByteArray(StandardCharsets.UTF_8))
                 return
             }
 
             if (rawPath == "/favicon.ico") {
-                out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.write("HTTP/1.1 204 No Content\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
                 out.flush()
                 return
             }
 
-            if (rawPath == "/api/apps" && method == "GET") {
+            if (rawPath == "/api/apps") {
                 val json = appListJsonProvider?.invoke() ?: """{"apps":[]}"""
                 val body = json.toByteArray(StandardCharsets.UTF_8)
-                writeResponse(out, 200, "OK", "application/json; charset=utf-8", body)
-                return
-            }
-
-            if (method == "POST" && rawPath.startsWith("/api/")) {
-                val body = """{"ok":true}""".toByteArray(StandardCharsets.UTF_8)
-                writeResponse(out, 200, "OK", "application/json; charset=utf-8", body)
+                writeResponse(
+                    out,
+                    200,
+                    "OK",
+                    "application/json; charset=utf-8",
+                    if (method == "HEAD") ByteArray(0) else body,
+                    body.size.toLong()
+                )
                 return
             }
 
@@ -501,6 +703,7 @@ class LocalGameHttpServer(
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: $mime\r\n" +
             "Transfer-Encoding: chunked\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
             "Cache-Control: no-store\r\n" +
             "Access-Control-Allow-Origin: http://127.0.0.1:$port\r\n" +
             "Connection: close\r\n\r\n"
@@ -532,13 +735,16 @@ class LocalGameHttpServer(
         code: Int,
         reason: String,
         mime: String,
-        declaredLength: Long
+        declaredLength: Long,
+        extraHeaders: String = ""
     ) {
         val header = "HTTP/1.1 $code $reason\r\n" +
             "Content-Type: $mime\r\n" +
             "Content-Length: $declaredLength\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
             "Cache-Control: no-store\r\n" +
             "Access-Control-Allow-Origin: http://127.0.0.1:$port\r\n" +
+            extraHeaders +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(StandardCharsets.UTF_8))
     }
@@ -549,9 +755,10 @@ class LocalGameHttpServer(
         reason: String,
         mime: String,
         body: ByteArray,
-        declaredLength: Long = body.size.toLong()
+        declaredLength: Long = body.size.toLong(),
+        extraHeaders: String = ""
     ) {
-        writeStreamingHeaders(out, code, reason, mime, declaredLength)
+        writeStreamingHeaders(out, code, reason, mime, declaredLength, extraHeaders)
         if (body.isNotEmpty()) out.write(body)
         out.flush()
     }

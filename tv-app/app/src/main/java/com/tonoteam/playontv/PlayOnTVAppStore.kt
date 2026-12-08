@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package com.voicestick.tv
+package com.tonoteam.playontv
 
 import android.content.Context
 import android.content.res.AssetManager
@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets
 object PlayOnTVAppStore {
     private const val TAG = "PlayOnTVAppStore"
     private val ID_REGEX = Regex("^[A-Za-z0-9._-]{1,64}$")
+    private val BUILTIN_IDS = setOf("tennis")
 
     data class AppEntry(
         val id: String,
@@ -47,6 +48,8 @@ object PlayOnTVAppStore {
     }
 
     fun isValidAppId(id: String): Boolean = ID_REGEX.matches(id) && id != "." && id != ".."
+
+    internal fun isReservedBuiltinId(id: String): Boolean = BUILTIN_IDS.contains(id.trim().lowercase())
 
     /**
      * Resolves [relPath] beneath [appDir] and verifies its canonical path stays strictly inside
@@ -80,12 +83,8 @@ object PlayOnTVAppStore {
 
         val dynamic = loadDynamicApps(getDynamicAppsDir(context), baseUrl)
         for (item in dynamic) {
-            if (seen.add(item.id)) {
+            if (!isReservedBuiltinId(item.id) && seen.add(item.id)) {
                 out.add(item)
-            } else {
-                // Allow a dynamic app with the same id to override a preinstalled entry for live dev
-                val idx = out.indexOfFirst { it.id == item.id }
-                if (idx >= 0) out[idx] = item
             }
         }
         return out
@@ -95,18 +94,6 @@ object PlayOnTVAppStore {
         val id = rawId.trim()
         if (!isValidAppId(id)) return null
         return loadAllApps(context, assets, baseUrl).firstOrNull { it.id == id }
-    }
-
-    fun deleteDynamicApp(context: Context, id: String): Boolean {
-        if (!isValidAppId(id)) return false
-        val target = File(getDynamicAppsDir(context), id)
-        if (!target.exists() || !target.isDirectory) return false
-        return try {
-            target.deleteRecursively()
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed to delete dynamic app $id: ${t.message}")
-            false
-        }
     }
 
     fun toJsonArray(apps: List<AppEntry>): String {
@@ -126,8 +113,9 @@ object PlayOnTVAppStore {
 
     private fun loadDynamicApps(appsDir: File, baseUrl: String): List<AppEntry> {
         if (!appsDir.exists() || !appsDir.isDirectory) return emptyList()
-        val children = appsDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") && isValidAppId(it.name) }
-            ?.sortedByDescending { it.lastModified() }
+        val children = appsDir.listFiles()?.filter {
+            it.isDirectory && !it.name.startsWith(".") && isValidAppId(it.name) && !isReservedBuiltinId(it.name)
+        }?.sortedByDescending { it.lastModified() }
             ?: return emptyList()
 
         val result = ArrayList<AppEntry>()
@@ -139,6 +127,10 @@ object PlayOnTVAppStore {
 
     private fun parseDynamicAppDir(dir: File, baseUrl: String): AppEntry? {
         val folderId = dir.name
+        if (isReservedBuiltinId(folderId)) {
+            Log.w(TAG, "Ignoring dynamic app directory '$folderId': collides with reserved built-in ID")
+            return null
+        }
         val manifestFile = File(dir, "playontv.json")
         var title = folderId
         var entry = "index.html"
